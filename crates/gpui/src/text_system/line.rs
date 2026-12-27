@@ -1254,7 +1254,7 @@ mod tests {
     #[test]
     fn rtl_caret_geometry_respects_variable_cluster_advances() {
         let line = make_shaped_line(
-            "\\u{5d0}\\u{5d1}\\u{5d2}",
+            "אבג",
             &[(4, 0.), (2, 7.), (0, 25.)],
             40.,
             &[],
@@ -1272,7 +1272,7 @@ mod tests {
     #[test]
     fn rtl_caret_geometry_keeps_combining_marks_in_one_grapheme() {
         let line = make_shaped_line(
-            "\\u{5d0}\\u{5b0}\\u{5d1}",
+            "אְב",
             &[(0, 10.), (4, 0.)],
             20.,
             &[],
