@@ -759,7 +759,7 @@ impl WrappedLine {
             else if index == cell.bytes.end { Some(cell.trailing_x()) }
             else { None }
         }).or_else(|| match affinity {
-            WrapAffinity::Upstream => Some(row.end_x()),
+            WrapAffinity::Upstream => Some(row.end_x() - row.origin.x + row.row.start_x()),
             WrapAffinity::Downstream => row_cells.first().map(|cell| cell.leading_x()),
         }).unwrap_or(position.x - row.origin.x + row.row.start_x());
         Some(point(row.origin.x + (x - row.row.start_x()), position.y))
@@ -1227,6 +1227,15 @@ mod tests {
         let downstream = wrapped.caret_position_for_index(0, px(20.), TextAlign::Left, px(20.), WrapAffinity::Downstream).unwrap();
         assert_eq!(upstream, point(px(20.), px(0.)));
         assert_eq!(downstream, point(px(10.), px(20.)));
+
+        let centered_upstream = wrapped
+            .caret_position_for_index(0, px(20.), TextAlign::Center, px(40.), WrapAffinity::Upstream)
+            .unwrap();
+        let centered_downstream = wrapped
+            .caret_position_for_index(0, px(20.), TextAlign::Center, px(40.), WrapAffinity::Downstream)
+            .unwrap();
+        assert_eq!(centered_upstream, point(px(30.), px(0.)));
+        assert_eq!(centered_downstream, point(px(25.), px(20.)));
         assert_eq!(wrapped.closest_caret_index_for_position(point(px(9.), px(25.)), px(20.), TextAlign::Left, px(20.)), Some(0));
         assert_eq!(wrapped.closest_caret_index_for_position(point(px(1.), px(25.)), px(20.), TextAlign::Left, px(20.)), Some(2));
         assert_eq!(wrapped.bidi_x_ranges_for_range(0..2, px(20.), TextAlign::Left, px(20.)), Some(vec![(1, px(0.)..px(10.))]));
