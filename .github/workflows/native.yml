@@ -105,7 +105,8 @@ jobs:
   macos:
     if: inputs.macos
     name: Tests and Clippy (macOS)
-    runs-on: macos-15
+    # Use the Intel pool to avoid the current GitHub-hosted macOS ARM64 capacity issue.
+    runs-on: macos-15-intel
     env: { GPUI_TEST_WINDOW_MANAGER: '1' }
     # Tests and Clippy share one hosted runner allocation. Keep enough time for
     # both suites, and still run Clippy if the test commands fail.
