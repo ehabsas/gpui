@@ -118,12 +118,43 @@ impl ShapedLine {
             .map_or(Pixels::ZERO, BidiCell::trailing_x)
     }
 
-    /// Returns the byte boundary whose caret is closest to `x`.
+    /// Returns the next grapheme caret stop in visual order.
+    ///
+    /// `toward_right` follows increasing screen-space x. For mixed-direction
+    /// text, a byte boundary can have two visual positions; callers that need
+    /// to preserve that distinction must also track caret affinity.
+    pub fn visual_neighbor_index(&self, index: usize, toward_right: bool) -> usize {
+        if let Some((neighbor, _)) = self.visual_neighbor_for_caret(
+            index,
+            self.caret_x_for_index(index),
+            toward_right,
+        ) {
+            return neighbor;
+        }
+        if self.bidi_cells().is_some() {
+            return index;
+        }
+        let boundaries = self.text.grapheme_indices(true).map(|(start, _)| start);
+        if toward_right {
+            boundaries
+                .chain(std::iter::once(self.text.len()))
+                .find(|&boundary| boundary > index)
+                .unwrap_or(index)
+        } else {
+            boundaries
+                .filter(|&boundary| boundary < index)
+                .last()
+                .unwrap_or(index)
+        }
+    }
+
+    /// Returns the byte boundary and visual x coordinate of the caret closest to `x`.
     ///
     /// Use this instead of `closest_index_for_x` for text that may be right-to-left.
-    pub fn closest_caret_index_for_x(&self, x: Pixels) -> usize {
+    pub fn closest_caret_stop_for_x(&self, x: Pixels) -> (usize, Pixels) {
         let Some(cells) = self.bidi_cells() else {
-            return self.layout.closest_index_for_x(x);
+            let index = self.layout.closest_index_for_x(x);
+            return (index, self.x_for_index(index));
         };
         let distance = |cell: &BidiCell| {
             if x < cell.x.start {
@@ -137,12 +168,75 @@ impl ShapedLine {
                 .partial_cmp(&distance(b))
                 .unwrap_or(std::cmp::Ordering::Equal)
         }) else {
-            return 0;
+            return (0, Pixels::ZERO);
         };
         if (x - cell.leading_x()).abs() <= (x - cell.trailing_x()).abs() {
-            cell.bytes.start
+            (cell.bytes.start, cell.leading_x())
         } else {
-            cell.bytes.end
+            (cell.bytes.end, cell.trailing_x())
+        }
+    }
+
+    /// Returns the byte boundary whose caret is closest to `x`.
+    pub fn closest_caret_index_for_x(&self, x: Pixels) -> usize {
+        self.closest_caret_stop_for_x(x).0
+    }
+
+    /// Returns the next visual caret stop from an explicit (byte index, x) position.
+    ///
+    /// Keeping the x coordinate is important at bidirectional run boundaries, where
+    /// one logical byte boundary can have distinct visual positions. Returns `None`
+    /// for lines without right-to-left text or when the current stop cannot be resolved.
+    pub fn visual_neighbor_for_caret(
+        &self,
+        index: usize,
+        current_x: Pixels,
+        toward_right: bool,
+    ) -> Option<(usize, Pixels)> {
+        let cells = self.bidi_cells()?;
+        let mut stops: Vec<(Pixels, usize)> = cells
+            .iter()
+            .flat_map(|cell| {
+                [
+                    (cell.leading_x(), cell.bytes.start),
+                    (cell.trailing_x(), cell.bytes.end),
+                ]
+            })
+            .collect();
+        stops.sort_by(|a, b| {
+            a.0.partial_cmp(&b.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        stops.dedup();
+        let current = stops
+            .iter()
+            .position(|(x, stop)| *stop == index && *x == current_x)?;
+        if toward_right {
+            stops.get(current + 1).copied()
+        } else {
+            current.checked_sub(1).and_then(|previous| stops.get(previous).copied())
+        }
+    }
+
+    /// Returns the logical byte range of the grapheme adjacent to a visual caret.
+    ///
+    /// Affinity-only transitions at a bidi run boundary are skipped, so the range
+    /// always covers one adjacent grapheme rather than an entire directional run.
+    /// Returns `None` for lines without RTL text or when no adjacent grapheme exists.
+    pub fn adjacent_grapheme_range_for_caret(
+        &self,
+        index: usize,
+        current_x: Pixels,
+        toward_right: bool,
+    ) -> Option<Range<usize>> {
+        let mut caret = (index, current_x);
+        loop {
+            let next = self.visual_neighbor_for_caret(caret.0, caret.1, toward_right)?;
+            if next.0 != caret.0 && next.1 != caret.1 {
+                return Some(next.0.min(caret.0)..next.0.max(caret.0));
+            }
+            caret = next;
         }
     }
 
@@ -1547,6 +1641,26 @@ mod tests {
     }
 
     #[test]
+    fn visual_caret_navigation_skips_leading_direction_marks() {
+        let line = make_shaped_line("\u{200f}אב", &[(5, 0.), (3, 10.)], 20., &[]);
+        assert_eq!(line.visual_neighbor_index(0, false), 5);
+        assert_eq!(line.visual_neighbor_index(5, true), 0);
+    }
+
+    #[test]
+    fn visual_caret_navigation_follows_rtl_order() {
+        let line = make_shaped_line("אבג", &[(4, 0.), (2, 10.), (0, 20.)], 30., &[]);
+        assert_eq!(line.visual_neighbor_index(0, true), 0);
+        assert_eq!(line.visual_neighbor_index(0, false), 2);
+        assert_eq!(line.visual_neighbor_index(2, true), 0);
+        assert_eq!(line.visual_neighbor_index(2, false), 4);
+        assert_eq!(line.visual_neighbor_index(4, true), 2);
+        assert_eq!(line.visual_neighbor_index(4, false), 6);
+        assert_eq!(line.visual_neighbor_index(6, true), 4);
+        assert_eq!(line.visual_neighbor_index(6, false), 6);
+    }
+
+    #[test]
     fn rtl_caret_geometry_respects_variable_cluster_advances() {
         let line = make_shaped_line("אבג", &[(4, 0.), (2, 7.), (0, 25.)], 40., &[]);
 
@@ -1676,6 +1790,53 @@ mod tests {
         assert_eq!(line.caret_x_for_index(5), px(0.));
         assert_eq!(line.caret_x_for_index(6), px(10.));
         assert_eq!(line.closest_caret_index_for_x(px(9.)), 6);
+    }
+
+    #[test]
+    fn mixed_direction_visual_navigation_preserves_caret_affinity() {
+        let line = make_shaped_line(
+            "a \u{5d0}\u{5d1} b",
+            &[(0, 0.), (1, 10.), (4, 20.), (2, 30.), (6, 40.), (7, 50.)],
+            60.,
+            &[],
+        );
+        assert_eq!(line.closest_caret_stop_for_x(px(20.)), (2, px(20.)));
+        assert_eq!(line.closest_caret_stop_for_x(px(40.)), (2, px(40.)));
+        assert_eq!(line.adjacent_grapheme_range_for_caret(2, px(20.), true), Some(4..6));
+        assert_eq!(line.adjacent_grapheme_range_for_caret(2, px(40.), false), Some(2..4));
+        assert_eq!(line.adjacent_grapheme_range_for_caret(6, px(20.), false), Some(1..2));
+        assert_eq!(line.adjacent_grapheme_range_for_caret(2, px(40.), true), Some(6..7));
+        let mut caret = (0, px(0.));
+        for expected in [
+            (1, 10.),
+            (2, 20.),
+            (6, 20.),
+            (4, 30.),
+            (2, 40.),
+            (6, 40.),
+            (7, 50.),
+            (8, 60.),
+        ] {
+            caret = line
+                .visual_neighbor_for_caret(caret.0, caret.1, true)
+                .expect("a visual caret stop exists");
+            assert_eq!(caret, (expected.0, px(expected.1)));
+        }
+        for expected in [
+            (7, 50.),
+            (6, 40.),
+            (2, 40.),
+            (4, 30.),
+            (6, 20.),
+            (2, 20.),
+            (1, 10.),
+            (0, 0.),
+        ] {
+            caret = line
+                .visual_neighbor_for_caret(caret.0, caret.1, false)
+                .expect("a visual caret stop exists");
+            assert_eq!(caret, (expected.0, px(expected.1)));
+        }
     }
 
     #[test]

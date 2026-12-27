@@ -44,7 +44,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use unicode_bidi::BidiInfo;
+use unicode_bidi::{Direction, get_base_direction_full};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// An opaque identifier for a specific font.
@@ -1981,17 +1981,9 @@ pub enum TextDirection {
 /// directional character. Numbers, punctuation, and whitespace do not determine
 /// the direction. Text without a strong directional character defaults to LTR.
 pub fn natural_text_direction(text: &str) -> TextDirection {
-    // UAX #9 paragraph direction (P2/P3) ignores strong characters inside
-    // isolate sequences, unlike a raw character-by-character scan.
-    let bidi = BidiInfo::new(text, None);
-    if bidi
-        .paragraphs
-        .first()
-        .is_some_and(|paragraph| paragraph.level.is_rtl())
-    {
-        TextDirection::RightToLeft
-    } else {
-        TextDirection::LeftToRight
+    match get_base_direction_full(text) {
+        Direction::Rtl => TextDirection::RightToLeft,
+        Direction::Ltr | Direction::Mixed => TextDirection::LeftToRight,
     }
 }
 
@@ -2021,6 +2013,13 @@ mod text_direction_tests {
             natural_text_direction("\u{2067}123\u{2069}"),
             TextDirection::LeftToRight
         );
+    }
+
+    #[test]
+    fn natural_direction_skips_neutral_paragraphs() {
+        assert_eq!(natural_text_direction("\nالعربية"), TextDirection::RightToLeft);
+        assert_eq!(natural_text_direction("\nEnglish"), TextDirection::LeftToRight);
+        assert_eq!(natural_text_direction("\n123\nעברית"), TextDirection::RightToLeft);
     }
 
     #[test]

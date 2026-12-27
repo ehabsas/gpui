@@ -81,7 +81,8 @@ jobs:
     uses: ./.github/workflows/native.yml
     with:
       linux: ${{ needs.changes.outputs.native_linux == 'true' }}
-      macos: ${{ needs.changes.outputs.native_macos == 'true' }}
+      # macOS runs separately so hosted-runner queue delays do not block required PR checks.
+      macos: false
       windows: ${{ needs.changes.outputs.native_windows == 'true' }}
       test_crates: ${{ needs.changes.outputs.test_crates }}
     secrets:
