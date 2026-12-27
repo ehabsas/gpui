@@ -1620,6 +1620,43 @@ mod tests {
     }
 
     #[gpui::test]
+    fn arabic_shaping_produces_valid_visual_caret_and_selection_geometry(
+        cx: &mut TestAppContext,
+    ) {
+        let mut cx = cx.add_empty_window();
+        cx.update(|window, _| {
+            let text = "مَرْحَبًا 123";
+            let line = window.text_system().shape_line(
+                SharedString::new(text),
+                px(16.),
+                &[TextRun {
+                    len: text.len(),
+                    font: font("Lilex"),
+                    color: black(),
+                    ..TextRun::default()
+                }],
+                None,
+            );
+            assert_eq!(line.len(), text.len());
+            for (index, _) in text.grapheme_indices(true) {
+                let caret = line.caret_x_for_index(index);
+                assert!(
+                    caret >= px(-100.) && caret <= line.width() + px(100.),
+                    "caret at byte {index} is outside the shaped line: {caret:?}"
+                );
+            }
+            let spans = line
+                .bidi_x_ranges_for_range(0..text.len())
+                .expect("Arabic text should expose bidi selection geometry");
+            assert!(!spans.is_empty());
+            for span in spans {
+                assert!(span.start <= span.end);
+                assert!(span.start >= px(-100.));
+                assert!(span.end <= line.width() + px(100.));
+            }
+        });
+    }
+    #[gpui::test]
     fn test_underline_handler_matches_default_paint(cx: &mut TestAppContext) {
         test_underline_handler_at_scales(cx, |window, cx| {
             let first_style = UnderlineStyle {
