@@ -332,9 +332,15 @@ impl EntityInputHandler for Editor {
         &mut self,
         point: gpui::Point<Pixels>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<usize> {
         let bounds = self.last_bounds?;
+        if !bounds.contains(&point) {
+            return None;
+        }
+        if self.text(cx).is_empty() {
+            return Some(0);
+        }
         let line_height = self.last_line_height;
         if self.last_lines.is_empty() || line_height <= px(0.) {
             return None;
