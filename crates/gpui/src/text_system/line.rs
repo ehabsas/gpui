@@ -802,7 +802,11 @@ impl WrappedLine {
             .collect();
         let row_cells: Vec<_> = cells
             .iter()
-            .filter(|cell| row_glyph_indices.contains(&cell.bytes.start))
+            .filter(|cell| {
+                row_glyph_indices
+                    .iter()
+                    .any(|index| cell.bytes.contains(index))
+            })
             .collect();
         let x = row_cells
             .iter()
@@ -856,7 +860,11 @@ impl WrappedLine {
         let local_x = position.x - row.origin.x + row.row.start_x();
         cells
             .iter()
-            .filter(|cell| row_glyph_indices.contains(&cell.bytes.start))
+            .filter(|cell| {
+                row_glyph_indices
+                    .iter()
+                    .any(|index| cell.bytes.contains(index))
+            })
             .flat_map(|cell| {
                 [
                     (cell.bytes.start, cell.leading_x()),
@@ -895,7 +903,9 @@ impl WrappedLine {
             let mut spans: Vec<Range<Pixels>> = cells
                 .iter()
                 .filter(|cell| {
-                    row_glyph_indices.contains(&cell.bytes.start)
+                    row_glyph_indices
+                        .iter()
+                        .any(|index| cell.bytes.contains(index))
                         && range.start < cell.bytes.end
                         && range.end > cell.bytes.start
                 })
@@ -1420,6 +1430,32 @@ mod tests {
         assert_eq!(
             wrapped.bidi_x_ranges_for_range(2..6, px(20.), TextAlign::Left, px(20.)),
             Some(vec![(0, px(0.)..px(20.))])
+        );
+    }
+
+    #[test]
+    fn wrapped_rtl_geometry_includes_leading_direction_marks() {
+        let shaped = make_shaped_line("\u{200f}אב", &[(5, 0.), (3, 10.)], 20., &[]);
+        let wrapped = WrappedLine {
+            layout: Arc::new(WrappedLineLayout {
+                unwrapped_layout: shaped.layout.clone(),
+                wrap_boundaries: SmallVec::from_buf([WrapBoundary {
+                    run_ix: 0,
+                    glyph_ix: 1,
+                }]),
+                wrap_width: Some(px(10.)),
+            }),
+            text: shaped.text,
+            decoration_runs: Vec::new(),
+        };
+
+        let spans = wrapped
+            .bidi_x_ranges_for_range(0..5, px(20.), TextAlign::Left, px(10.))
+            .expect("wrapped RTL text should expose selection geometry");
+        assert!(
+            spans
+                .iter()
+                .any(|(row, span)| *row == 1 && span.start < span.end)
         );
     }
 
