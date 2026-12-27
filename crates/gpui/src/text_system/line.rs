@@ -196,11 +196,8 @@ impl ShapedLine {
             .collect();
 
         // Stable sorting by visual x keeps the shaper's glyph order for ties.
-        clusters.sort_by(|a, b| {
-            a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let mut logical_starts: Vec<usize> =
-            clusters.iter().map(|(index, _)| *index).collect();
+        clusters.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let mut logical_starts: Vec<usize> = clusters.iter().map(|(index, _)| *index).collect();
         logical_starts.sort_unstable();
         logical_starts.dedup();
 
@@ -242,8 +239,7 @@ impl ShapedLine {
         let clusters = self.bidi_clusters()?;
         let mut spans = Vec::new();
         for cluster in clusters {
-            let selected = range.start.max(cluster.bytes.start)
-                ..range.end.min(cluster.bytes.end);
+            let selected = range.start.max(cluster.bytes.start)..range.end.min(cluster.bytes.end);
             if selected.start >= selected.end || cluster.x.start == cluster.x.end {
                 continue;
             }
@@ -271,9 +267,7 @@ impl ShapedLine {
         let mut merged: Vec<Range<Pixels>> = Vec::new();
         for span in spans {
             match merged.last_mut() {
-                Some(last) if span.start <= last.end + px(0.5) => {
-                    last.end = last.end.max(span.end)
-                }
+                Some(last) if span.start <= last.end + px(0.5) => last.end = last.end.max(span.end),
                 _ => merged.push(span),
             }
         }
@@ -1182,9 +1176,18 @@ mod tests {
             },
         ];
         let mut cursor = DecorationCursor::default();
-        assert_eq!(cursor.seek(&runs, 4).1.and_then(|run| run.background_color), Some(second));
-        assert_eq!(cursor.seek(&runs, 0).1.and_then(|run| run.background_color), Some(first));
-        assert_eq!(cursor.seek(&runs, 5).1.and_then(|run| run.background_color), None);
+        assert_eq!(
+            cursor.seek(&runs, 4).1.and_then(|run| run.background_color),
+            Some(second)
+        );
+        assert_eq!(
+            cursor.seek(&runs, 0).1.and_then(|run| run.background_color),
+            Some(first)
+        );
+        assert_eq!(
+            cursor.seek(&runs, 5).1.and_then(|run| run.background_color),
+            None
+        );
     }
 
     #[test]
@@ -1252,7 +1255,10 @@ mod tests {
         // The second glyph belongs to the same grapheme but overhangs to the
         // left. The cluster anchor must remain the layout's base-glyph caret.
         let line = make_shaped_line("אְב", &[(4, 0.), (0, 10.), (0, 8.)], 20., &[]);
-        assert_eq!(line.right_to_left_cluster_for_index(0), Some((0..4, px(10.)..px(20.))));
+        assert_eq!(
+            line.right_to_left_cluster_for_index(0),
+            Some((0..4, px(10.)..px(20.)))
+        );
         assert_eq!(line.caret_x_for_index(0), px(20.));
     }
 
@@ -1301,7 +1307,10 @@ mod tests {
         assert_eq!(line.caret_x_for_index(4), px(20.));
         assert_eq!(line.caret_x_for_index(6), px(10.));
         assert_eq!(line.closest_caret_index_for_x(px(19.)), 4);
-        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![px(20.)..px(30.)]));
+        assert_eq!(
+            line.bidi_x_ranges_for_range(0..2),
+            Some(vec![px(20.)..px(30.)])
+        );
         assert_eq!(line.bidi_x_ranges_for_range(2..4), Some(vec![]));
         assert_eq!(
             line.bidi_x_ranges_for_range(4..6),
