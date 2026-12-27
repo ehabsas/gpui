@@ -138,7 +138,22 @@ jobs:
     runs-on: windows-2022
     env: { GPUI_TEST_WINDOW_MANAGER: '1' }
     timeout-minutes: 60
-    steps: *desktop_test_steps
+    steps:
+      - *checkout
+      - *setup
+      - name: Check the Windows backend without default features
+        if: runner.os == 'Windows'
+        run: cargo check --locked -p gpui_platform --no-default-features
+      - *install_nextest
+      - *test_packages
+      - *workspace_tests
+      - name: Test clipboard round trips on the disposable Windows desktop
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        env:
+          GPUI_LEAK_DETECTION: *leak_detection
+          GPUI_TEST_RUNNER: ${{ runner.environment }}
+        run: cargo test --locked -p gpui_platform_windows --lib isolated_clipboard_round_trips -- --ignored
+      - *cache_stats
 
   linux_clippy:
     if: inputs.linux
