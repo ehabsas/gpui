@@ -16,9 +16,12 @@ env:
   RUST_BACKTRACE: '1'
   CARGO_INCREMENTAL: '0'
 
+# Keep an in-progress PR/merge-queue run alive so its required platform
+# jobs (especially macOS) can finish. A newer run may replace an older pending
+# run in the same group, but it must not cancel one that has already started.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # Classify the whole pull request or merge group. Pushes run everything.
