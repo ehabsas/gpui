@@ -400,12 +400,21 @@ impl ShapedLine {
             .filter(|glyph| glyph.index == cluster_start)
             .map(|glyph| glyph.position.x)
             .reduce(Pixels::min)?;
-        let x_end = glyphs
+        let next_x = glyphs
             .iter()
-            .filter(|glyph| glyph.index != cluster_start && glyph.position.x > x_start)
+            .filter(|glyph| glyph.index == cluster_end)
             .map(|glyph| glyph.position.x)
-            .reduce(Pixels::min)
-            .unwrap_or(self.width);
+            .reduce(Pixels::min);
+        let x_end = if next_x == Some(x_start) {
+            x_start
+        } else {
+            glyphs
+                .iter()
+                .filter(|glyph| glyph.index != cluster_start && glyph.position.x > x_start)
+                .map(|glyph| glyph.position.x)
+                .reduce(Pixels::min)
+                .unwrap_or(self.width)
+        };
         Some((cluster_start..cluster_end, x_start..x_end))
     }
 
@@ -1307,6 +1316,10 @@ mod tests {
     fn rtl_zero_advance_clusters_do_not_overlap_the_next_cluster() {
         let line = make_shaped_line("אבג", &[(0, 20.), (2, 20.), (4, 0.)], 30., &[]);
 
+        assert_eq!(
+            line.right_to_left_cluster_for_index(0),
+            Some((0..2, px(20.)..px(20.)))
+        );
         assert_eq!(line.caret_x_for_index(0), px(20.));
         assert_eq!(line.caret_x_for_index(2), px(30.));
         assert_eq!(line.caret_x_for_index(4), px(20.));
