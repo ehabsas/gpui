@@ -1082,18 +1082,6 @@ fn decoration_start(start: Pixels, end: Pixels, font_size: Pixels) -> Pixels {
     }
 }
 
-fn background_for_glyph(decoration_runs: &[DecorationRun], glyph_index: usize) -> Option<Hsla> {
-    let mut start = 0;
-    for run in decoration_runs {
-        let end = start + run.len as usize;
-        if (start..end).contains(&glyph_index) {
-            return run.background_color;
-        }
-        start = end;
-    }
-    None
-}
-
 fn background_bounds(
     mut origin: Point<Pixels>,
     end_x: Pixels,
@@ -1115,10 +1103,12 @@ fn paint_line_background(
         for placed in line.rows() {
             let row_y = placed.origin.y;
             let mut current_background: Option<(Pixels, Hsla)> = None;
+            let mut decorations = DecorationCursor::default();
             for (_, glyphs) in placed.row.runs() {
                 for glyph in glyphs {
                     let glyph_x = placed.glyph_x(glyph);
-                    let glyph_background = background_for_glyph(decoration_runs, glyph.index);
+                    let (_, decoration) = decorations.seek(decoration_runs, glyph.index);
+                    let glyph_background = decoration.and_then(|run| run.background_color);
                     if current_background
                         .as_ref()
                         .is_some_and(|(_, current)| Some(*current) != glyph_background)
@@ -1210,7 +1200,7 @@ mod tests {
     }
 
     #[test]
-    fn background_lookup_uses_logical_byte_indices() {
+    fn decoration_cursor_supports_visual_glyph_order() {
         let first = Hsla::white();
         let second = Hsla {
             h: 0.,
@@ -1234,9 +1224,10 @@ mod tests {
                 strikethrough: None,
             },
         ];
-        assert_eq!(background_for_glyph(&runs, 4), Some(second));
-        assert_eq!(background_for_glyph(&runs, 0), Some(first));
-        assert_eq!(background_for_glyph(&runs, 5), None);
+        let mut cursor = DecorationCursor::default();
+        assert_eq!(cursor.seek(&runs, 4).1.and_then(|run| run.background_color), Some(second));
+        assert_eq!(cursor.seek(&runs, 0).1.and_then(|run| run.background_color), Some(first));
+        assert_eq!(cursor.seek(&runs, 5).1.and_then(|run| run.background_color), None);
     }
 
     #[test]
