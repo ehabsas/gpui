@@ -358,6 +358,11 @@ impl ShapedLine {
             .map(|glyph| glyph.index)
             .filter(|&glyph_index| glyph_index <= index)
             .max()?;
+        // A character can have no glyph of its own (for example, a formatting
+        // control). Do not accidentally treat the preceding LTR cluster as RTL.
+        if !levels.get(cluster_start).is_some_and(|level| level.is_rtl()) {
+            return None;
+        }
         let cluster_end = glyphs
             .iter()
             .map(|glyph| glyph.index)
@@ -1244,6 +1249,42 @@ mod tests {
         for (x, index) in [(0., 6), (9., 4), (21., 2), (30., 0), (-5., 6), (40., 0)] {
             assert_eq!(line.closest_caret_index_for_x(px(x)), index, "x={x}");
         }
+    }
+
+    #[test]
+    fn rtl_caret_geometry_respects_variable_cluster_advances() {
+        let line = make_shaped_line(
+            "\\u{5d0}\\u{5d1}\\u{5d2}",
+            &[(4, 0.), (2, 7.), (0, 25.)],
+            40.,
+            &[],
+        );
+
+        assert_eq!(line.caret_x_for_index(0), px(40.));
+        assert_eq!(line.caret_x_for_index(2), px(25.));
+        assert_eq!(line.caret_x_for_index(4), px(7.));
+        assert_eq!(line.caret_x_for_index(6), px(0.));
+        assert_eq!(line.closest_caret_index_for_x(px(35.)), 0);
+        assert_eq!(line.closest_caret_index_for_x(px(16.)), 2);
+        assert_eq!(line.closest_caret_index_for_x(px(3.)), 6);
+    }
+
+    #[test]
+    fn rtl_caret_geometry_keeps_combining_marks_in_one_grapheme() {
+        let line = make_shaped_line(
+            "\\u{5d0}\\u{5b0}\\u{5d1}",
+            &[(0, 10.), (4, 0.)],
+            20.,
+            &[],
+        );
+
+        assert_eq!(line.caret_x_for_index(0), px(20.));
+        assert_eq!(line.caret_x_for_index(4), px(10.));
+        assert_eq!(line.caret_x_for_index(6), px(0.));
+        assert_eq!(
+            line.bidi_x_ranges_for_range(0..4),
+            Some(vec![px(10.)..px(20.)])
+        );
     }
 
     #[test]
