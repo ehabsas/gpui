@@ -947,7 +947,7 @@ mod tests {
     #[test]
     fn bidi_selection_ranges_follow_visual_order() {
         let line = make_shaped_line(
-            "\\u{5d0}\\u{5d1}\\u{5d2}",
+            "\u{5d0}\u{5d1}\u{5d2}",
             &[(0, 20.), (2, 10.), (4, 0.)], 30., &[],
         );
         assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![px(20.)..px(30.)]));
@@ -962,7 +962,7 @@ mod tests {
     #[test]
     fn mixed_direction_selection_returns_disjoint_visual_spans() {
         let line = make_shaped_line(
-            "a \\u{5d0}\\u{5d1} b",
+            "a \u{5d0}\u{5d1} b",
             &[(0, 0.), (1, 10.), (4, 20.), (2, 30.), (6, 40.), (7, 50.)], 60., &[],
         );
         assert_eq!(line.bidi_x_ranges_for_range(0..4),
