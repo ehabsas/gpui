@@ -1160,7 +1160,7 @@ mod tests {
 
     #[gpui::test]
     fn right_to_left_cell_preserves_context_and_cluster_width(cx: &mut TestAppContext) {
-        let cx = cx.add_empty_window();
+        let mut cx = cx.add_empty_window();
         let color = hsla(0., 0., 0., 1.);
         let line = make_shaped_line(
             "a \u{5d0}\u{5d1} b",
