@@ -745,7 +745,10 @@ impl<'a> PlacedRow<'a> {
     fn closest_index_for_x(self, x: Pixels) -> usize {
         let glyphs = self.visual_glyphs();
         if glyphs.is_empty() {
-            return self.row.start.map_or(0, |at| self.row.layout.glyph(at).index);
+            return self
+                .row
+                .start
+                .map_or(0, |at| self.row.layout.glyph(at).index);
         }
         let fallback = Self::is_rtl_line(&glyphs);
         let mut previous_x = self.glyph_x(glyphs[0]);
