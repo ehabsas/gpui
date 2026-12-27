@@ -1314,17 +1314,19 @@ mod tests {
                 }]),
                 wrap_width: Some(px(20.)),
             }),
-            text: shaped.text.clone(),
+            text: shaped.text,
             decoration_runs: Vec::new(),
         };
         let upstream = wrapped
-            .caret_position_for_index(
-                0, px(20.), TextAlign::Left, px(20.), WrapAffinity::Upstream,
-            )
+            .caret_position_for_index(0, px(20.), TextAlign::Left, px(20.), WrapAffinity::Upstream)
             .unwrap();
         let downstream = wrapped
             .caret_position_for_index(
-                0, px(20.), TextAlign::Left, px(20.), WrapAffinity::Downstream,
+                0,
+                px(20.),
+                TextAlign::Left,
+                px(20.),
+                WrapAffinity::Downstream,
             )
             .unwrap();
         assert_eq!(upstream, point(px(20.), px(0.)));
@@ -1332,12 +1334,20 @@ mod tests {
 
         let centered_upstream = wrapped
             .caret_position_for_index(
-                0, px(20.), TextAlign::Center, px(40.), WrapAffinity::Upstream,
+                0,
+                px(20.),
+                TextAlign::Center,
+                px(40.),
+                WrapAffinity::Upstream,
             )
             .unwrap();
         let centered_downstream = wrapped
             .caret_position_for_index(
-                0, px(20.), TextAlign::Center, px(40.), WrapAffinity::Downstream,
+                0,
+                px(20.),
+                TextAlign::Center,
+                px(40.),
+                WrapAffinity::Downstream,
             )
             .unwrap();
         assert_eq!(centered_upstream, point(px(30.), px(0.)));
@@ -1345,13 +1355,19 @@ mod tests {
 
         assert_eq!(
             wrapped.closest_caret_index_for_position(
-                point(px(9.), px(25.)), px(20.), TextAlign::Left, px(20.),
+                point(px(9.), px(25.)),
+                px(20.),
+                TextAlign::Left,
+                px(20.),
             ),
             Some(0)
         );
         assert_eq!(
             wrapped.closest_caret_index_for_position(
-                point(px(1.), px(25.)), px(20.), TextAlign::Left, px(20.),
+                point(px(1.), px(25.)),
+                px(20.),
+                TextAlign::Left,
+                px(20.),
             ),
             Some(2)
         );
@@ -1622,9 +1638,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn arabic_shaping_produces_valid_visual_caret_and_selection_geometry(
-        cx: &mut TestAppContext,
-    ) {
+    fn arabic_shaping_produces_valid_visual_caret_and_selection_geometry(cx: &mut TestAppContext) {
         let mut cx = cx.add_empty_window();
         cx.update(|window, _| {
             let text = "مَرْحَبًا 123";
