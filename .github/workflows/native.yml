@@ -42,6 +42,7 @@ jobs:
         with:
           persist-credentials: false
       - &setup
+        id: ci_setup
         name: Set up CI
         uses: ./.github/actions/ci-setup
         with:
@@ -101,27 +102,33 @@ jobs:
         run: sccache --show-stats
         continue-on-error: true
 
-  macos_tests:
+  macos:
     if: inputs.macos
-    name: Tests (macOS)
+    name: Tests and Clippy (macOS)
     runs-on: macos-15
     env: { GPUI_TEST_WINDOW_MANAGER: '1' }
-    timeout-minutes: 60
-    steps: &desktop_test_steps
+    # Tests and Clippy share one hosted runner allocation. Keep enough time for
+    # both suites, and still run Clippy if the test commands fail.
+    timeout-minutes: 120
+    steps:
       - *checkout
       - *setup
-      - name: Check the Windows backend without default features
-        if: runner.os == 'Windows'
-        run: cargo check --locked -p gpui_platform --no-default-features
       - *install_nextest
       - *test_packages
       - *workspace_tests
-      - name: Test clipboard round trips on the disposable Windows desktop
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
-        env:
-          GPUI_LEAK_DETECTION: *leak_detection
-          GPUI_TEST_RUNNER: ${{ runner.environment }}
-        run: cargo test --locked -p gpui_platform_windows --lib isolated_clipboard_round_trips -- --ignored
+      # Benchmarks measure GPUI as applications build them, so bench-support
+      # must not turn on test-support.
+      - name: Check that bench-support doesn't enable test-support
+        if: ${{ !cancelled() && steps.ci_setup.outcome == 'success' }}
+        run: |
+          feature_tree=$(cargo tree --locked -p gpui_platform --features bench-support -e normal,build,dev,features)
+          if grep -F 'feature "test-support"' <<< "$feature_tree"; then
+            echo 'gpui_platform/bench-support must not enable test-support.' >&2
+            exit 1
+          fi
+      - name: Run Clippy
+        if: ${{ !cancelled() && steps.ci_setup.outcome == 'success' }}
+        run: cargo clippy --locked --workspace --release --all-targets --all-features -- --deny warnings
       - *cache_stats
 
   windows_tests:
@@ -141,29 +148,6 @@ jobs:
       - *checkout
       - *setup
       - *linux_deps
-      - run: cargo clippy --locked --workspace --release --all-targets --all-features -- --deny warnings
-      - *cache_stats
-
-  macos_clippy:
-    # Serialize macOS work to reduce simultaneous hosted ARM64 runner requests.
-    # Still run Clippy when the test job fails, but not when the workflow is cancelled.
-    needs: macos_tests
-    if: ${{ inputs.macos && !cancelled() }}
-    name: Clippy (macOS)
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - *checkout
-      - *setup
-      # Benchmarks measure GPUI as applications build it, so `bench-support`
-      # must not turn on `test-support`.
-      - name: Check that bench-support doesn't enable test-support
-        run: |
-          feature_tree=$(cargo tree --locked -p gpui_platform --features bench-support -e normal,build,dev,features)
-          if grep -F 'feature "test-support"' <<< "$feature_tree"; then
-            echo 'gpui_platform/bench-support must not enable test-support.' >&2
-            exit 1
-          fi
       - run: cargo clippy --locked --workspace --release --all-targets --all-features -- --deny warnings
       - *cache_stats
 
