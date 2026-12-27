@@ -24,6 +24,9 @@ pub(super) struct Editor {
     pub(super) focus_handle: FocusHandle,
     pub(super) cursor: usize,
     cursor_visible: bool,
+    last_lines: Vec<ShapedLine>,
+    last_bounds: Option<Bounds<Pixels>>,
+    last_line_height: Pixels,
     _blink_task: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -71,6 +74,9 @@ impl Editor {
             focus_handle,
             cursor: 0,
             cursor_visible: false,
+            last_lines: Vec::new(),
+            last_bounds: None,
+            last_line_height: px(1.),
             _blink_task: Task::ready(()),
             _subscriptions: vec![focus_sub, blur_sub, value_sub],
         }
@@ -324,11 +330,25 @@ impl EntityInputHandler for Editor {
 
     fn character_index_for_point(
         &mut self,
-        _point: gpui::Point<Pixels>,
+        point: gpui::Point<Pixels>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        None
+        let bounds = self.last_bounds?;
+        let line_height = self.last_line_height;
+        if self.last_lines.is_empty() || line_height <= px(0.) {
+            return None;
+        }
+
+        let line_index = (((point.y - bounds.top()) / line_height).floor() as usize)
+            .min(self.last_lines.len() - 1);
+        let mut line_start = 0;
+        for line in self.last_lines.iter().take(line_index) {
+            line_start += line.len() + 1;
+        }
+        let line = &self.last_lines[line_index];
+        let x = point.x - bounds.left();
+        Some(line_start + line.closest_caret_index_for_x(x))
     }
 }
 
@@ -464,6 +484,12 @@ impl Element for EditorText {
         } else {
             None
         };
+
+        self.editor.update(cx, |editor, _| {
+            editor.last_lines = lines.clone();
+            editor.last_bounds = Some(bounds);
+            editor.last_line_height = line_height;
+        });
 
         EditorTextPrepaint { lines, cursor }
     }
