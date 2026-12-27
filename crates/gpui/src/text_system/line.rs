@@ -360,7 +360,10 @@ impl ShapedLine {
             .max()?;
         // A character can have no glyph of its own (for example, a formatting
         // control). Do not accidentally treat the preceding LTR cluster as RTL.
-        if !levels.get(cluster_start).is_some_and(|level| level.is_rtl()) {
+        if !levels
+            .get(cluster_start)
+            .is_some_and(|level| level.is_rtl())
+        {
             return None;
         }
         let cluster_end = glyphs
@@ -1253,12 +1256,7 @@ mod tests {
 
     #[test]
     fn rtl_caret_geometry_respects_variable_cluster_advances() {
-        let line = make_shaped_line(
-            "אבג",
-            &[(4, 0.), (2, 7.), (0, 25.)],
-            40.,
-            &[],
-        );
+        let line = make_shaped_line("אבג", &[(4, 0.), (2, 7.), (0, 25.)], 40., &[]);
 
         assert_eq!(line.caret_x_for_index(0), px(40.));
         assert_eq!(line.caret_x_for_index(2), px(25.));
@@ -1271,12 +1269,7 @@ mod tests {
 
     #[test]
     fn rtl_caret_geometry_keeps_combining_marks_in_one_grapheme() {
-        let line = make_shaped_line(
-            "אְב",
-            &[(0, 10.), (4, 0.)],
-            20.,
-            &[],
-        );
+        let line = make_shaped_line("אְב", &[(0, 10.), (4, 0.)], 20., &[]);
 
         assert_eq!(line.caret_x_for_index(0), px(20.));
         assert_eq!(line.caret_x_for_index(4), px(10.));
