@@ -1985,13 +1985,8 @@ pub fn natural_text_direction(text: &str) -> TextDirection {
         match unicode_bidi::bidi_class(character) {
             unicode_bidi::BidiClass::R
             | unicode_bidi::BidiClass::AL
-            | unicode_bidi::BidiClass::RLE
-            | unicode_bidi::BidiClass::RLO
-            | unicode_bidi::BidiClass::RLI => return TextDirection::RightToLeft,
-            unicode_bidi::BidiClass::L
-            | unicode_bidi::BidiClass::LRE
-            | unicode_bidi::BidiClass::LRO
-            | unicode_bidi::BidiClass::LRI => return TextDirection::LeftToRight,
+            => return TextDirection::RightToLeft,
+            unicode_bidi::BidiClass::L => return TextDirection::LeftToRight,
             _ => {}
         }
     }

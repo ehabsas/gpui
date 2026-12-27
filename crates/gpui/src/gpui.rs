@@ -334,8 +334,9 @@ pub use text_system::{
     InvalidFontFeatureTag, LineFragment, LineLayout, LineWrapper, LineWrapperHandle, MissingGlyph,
     MissingGlyphSink, PlacedLine, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
     ShapedGlyph, ShapedGlyphs, ShapedLine, ShapedLineCursor, ShapedRun, StrikethroughStyle,
-    StrikethroughStyleRefinement, TextAlign, TextRun, TextSystem, TruncateFrom, UnderlineStyle,
-    TextDirection, UnderlineStyleRefinement, VisualRow, WindowTextSystem, WrapAffinity, WrapBoundary, WrappedLine,
+    StrikethroughStyleRefinement,
+    natural_text_direction, TextAlign, TextDirection, TextRun, TextSystem, TruncateFrom, UnderlineStyle, UnderlineStyleRefinement,
+    VisualRow, WindowTextSystem, WrapAffinity, WrapBoundary, WrappedLine,
     WrappedLineLayout, font, font_name_with_fallbacks, font_name_with_fallbacks_shared,
     underline_y_offset,
 };
