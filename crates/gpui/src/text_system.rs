@@ -1981,21 +1981,47 @@ pub enum TextDirection {
 /// directional character. Numbers, punctuation, and whitespace do not determine
 /// the direction. Text without a strong directional character defaults to LTR.
 pub fn natural_text_direction(text: &str) -> TextDirection {
-    for character in text.chars() {
-        match unicode_bidi::bidi_class(character) {
-            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => {
-                return TextDirection::RightToLeft;
-            }
-            unicode_bidi::BidiClass::L => return TextDirection::LeftToRight,
-            _ => {}
-        }
+    // UAX #9 paragraph direction (P2/P3) ignores strong characters inside
+    // isolate sequences, unlike a raw character-by-character scan.
+    let bidi = BidiInfo::new(text, None);
+    if bidi
+        .paragraphs
+        .first()
+        .is_some_and(|paragraph| paragraph.level.is_rtl())
+    {
+        TextDirection::RightToLeft
+    } else {
+        TextDirection::LeftToRight
     }
-    TextDirection::LeftToRight
 }
 
 #[cfg(test)]
 mod text_direction_tests {
     use super::*;
+
+    #[test]
+    fn natural_direction_ignores_strong_characters_inside_isolates() {
+        assert_eq!(
+            natural_text_direction("\u{2066}العربية\u{2069} English"),
+            TextDirection::LeftToRight
+        );
+        assert_eq!(
+            natural_text_direction("\u{2067}English\u{2069} العربية"),
+            TextDirection::RightToLeft
+        );
+        assert_eq!(
+            natural_text_direction("\u{2068}العربية\u{2069}abc"),
+            TextDirection::LeftToRight
+        );
+        assert_eq!(
+            natural_text_direction("\u{2066}English\u{2069}العربية"),
+            TextDirection::RightToLeft
+        );
+        assert_eq!(
+            natural_text_direction("\u{2067}123\u{2069}"),
+            TextDirection::LeftToRight
+        );
+    }
 
     #[test]
     fn natural_direction_uses_first_strong_character() {
