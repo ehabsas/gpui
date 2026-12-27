@@ -173,11 +173,19 @@ impl ShapedLine {
             let end = clusters
                 .get(position + 1)
                 .map_or(self.len(), |&(index, _)| index);
-            let x_end = edges
-                .iter()
-                .copied()
-                .find(|&x| x > x_start)
-                .unwrap_or(x_start);
+            // If the next logical cluster starts at the same x coordinate,
+            // this cluster has zero advance. Do not give both clusters the
+            // full width up to the next distinct edge.
+            let next_x = clusters.get(position + 1).map(|&(_, x)| x);
+            let x_end = if next_x == Some(x_start) {
+                x_start
+            } else {
+                edges
+                    .iter()
+                    .copied()
+                    .find(|&x| x > x_start)
+                    .unwrap_or(x_start)
+            };
             let rtl = levels.get(start).is_some_and(|level| level.is_rtl());
             let text = self.text.get(start..end)?;
             let advance = (x_end - x_start) / text.graphemes(true).count().max(1) as f32;
@@ -226,12 +234,27 @@ impl ShapedLine {
                 .filter(|glyph| glyph.index == start)
                 .map(|glyph| glyph.position.x)
                 .reduce(Pixels::min)?;
-            let x_end = glyphs
-                .iter()
-                .filter(|glyph| glyph.index != start && glyph.position.x > x_start)
-                .map(|glyph| glyph.position.x)
-                .reduce(Pixels::min)
-                .unwrap_or(self.width);
+            let next_start = starts.get(position + 1).copied();
+            let next_x = next_start.and_then(|next_start| {
+                glyphs
+                    .iter()
+                    .filter(|glyph| glyph.index == next_start)
+                    .map(|glyph| glyph.position.x)
+                    .reduce(Pixels::min)
+            });
+            let x_end = if next_x == Some(x_start) {
+                x_start
+            } else {
+                glyphs
+                    .iter()
+                    .filter(|glyph| glyph.index != start && glyph.position.x > x_start)
+                    .map(|glyph| glyph.position.x)
+                    .reduce(Pixels::min)
+                    .unwrap_or(self.width)
+            };
+            if x_start == x_end {
+                continue;
+            }
             let grapheme_count = |bytes: Range<usize>| {
                 self.text
                     .get(bytes)
@@ -1277,6 +1300,56 @@ mod tests {
         assert_eq!(
             line.bidi_x_ranges_for_range(0..4),
             Some(vec![px(10.)..px(20.)])
+        );
+    }
+
+    #[test]
+    fn rtl_zero_advance_clusters_do_not_overlap_the_next_cluster() {
+        let line = make_shaped_line("אבג", &[(0, 20.), (2, 20.), (4, 0.)], 30., &[]);
+
+        assert_eq!(line.caret_x_for_index(0), px(20.));
+        assert_eq!(line.caret_x_for_index(2), px(30.));
+        assert_eq!(line.caret_x_for_index(4), px(20.));
+        assert_eq!(line.caret_x_for_index(6), px(10.));
+        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![]));
+        assert_eq!(
+            line.bidi_x_ranges_for_range(2..4),
+            Some(vec![px(20.)..px(30.)])
+        );
+    }
+
+    #[test]
+    fn arabic_with_diacritics_and_latin_digits_has_logical_caret_geometry() {
+        let line = make_shaped_line(
+            "مرحبا 123",
+            &[
+                (0, 80.),
+                (2, 70.),
+                (4, 60.),
+                (6, 50.),
+                (8, 40.),
+                (10, 30.),
+                (12, 0.),
+                (13, 10.),
+                (14, 20.),
+            ],
+            90.,
+            &[],
+        );
+
+        assert_eq!(line.caret_x_for_index(0), px(90.));
+        assert_eq!(line.caret_x_for_index(10), px(40.));
+        assert_eq!(line.caret_x_for_index(12), px(0.));
+        assert_eq!(line.caret_x_for_index(13), px(10.));
+        assert_eq!(line.caret_x_for_index(14), px(20.));
+        assert_eq!(line.caret_x_for_index(15), px(30.));
+        assert_eq!(
+            line.bidi_x_ranges_for_range(0..10),
+            Some(vec![px(40.)..px(90.)])
+        );
+        assert_eq!(
+            line.bidi_x_ranges_for_range(12..15),
+            Some(vec![px(0.)..px(30.)])
         );
     }
 
