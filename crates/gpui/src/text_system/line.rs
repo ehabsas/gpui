@@ -148,7 +148,6 @@ impl ShapedLine {
 
     /// One visual cluster per grapheme, or `None` for lines with no right-to-left text.
     fn bidi_cells(&self) -> Option<Vec<BidiCell>> {
-        let clusters = self.bidi_clusters()?;
         let levels = line_bidi_levels(&self.text);
         let mut cells = Vec::new();
         let mut hidden_start = None;
@@ -168,9 +167,16 @@ impl ShapedLine {
                 .is_some_and(|level| level.is_rtl());
             let advance = (cluster.x.end - cluster.x.start) / graphemes.len() as f32;
             for ix in 0..graphemes.len() {
-                let own_start = if ix == 0 { cluster.bytes.start } else { cluster.bytes.start + graphemes[ix].0 };
-                let end = graphemes.get(ix + 1)
-                    .map_or(cluster.bytes.end, |(offset, _)| cluster.bytes.start + offset);
+                let own_start = if ix == 0 {
+                    cluster.bytes.start
+                } else {
+                    cluster.bytes.start + graphemes[ix].0
+                };
+                let end = graphemes
+                    .get(ix + 1)
+                    .map_or(cluster.bytes.end, |(offset, _)| {
+                        cluster.bytes.start + offset
+                    });
                 let x = if rtl {
                     cluster.x.end - advance * (ix + 1) as f32
                 } else {
@@ -183,7 +189,9 @@ impl ShapedLine {
                 });
             }
         }
-        if hidden_start.is_some() && let Some(last) = cells.last_mut() {
+        if hidden_start.is_some()
+            && let Some(last) = cells.last_mut()
+        {
             last.bytes.end = self.len();
         }
         Some(cells)
@@ -256,7 +264,9 @@ impl ShapedLine {
                 .grapheme_indices(true)
                 .find(|(_, grapheme)| !grapheme.chars().all(is_invisible_format))
             {
-                cluster.rtl = levels.get(cluster.bytes.start + offset).is_some_and(|level| level.is_rtl());
+                cluster.rtl = levels
+                    .get(cluster.bytes.start + offset)
+                    .is_some_and(|level| level.is_rtl());
             }
         }
         Some(visual)
@@ -270,10 +280,12 @@ impl ShapedLine {
         let mut spans: Vec<Range<Pixels>> = self
             .bidi_cells()?
             .into_iter()
-            .filter(|cell| range.start < range.end
-                && cell.bytes.start < range.end
-                && range.start < cell.bytes.end
-                && cell.x.start < cell.x.end)
+            .filter(|cell| {
+                range.start < range.end
+                    && cell.bytes.start < range.end
+                    && range.start < cell.bytes.end
+                    && cell.x.start < cell.x.end
+            })
             .map(|cell| cell.x)
             .collect();
 
@@ -1575,7 +1587,10 @@ mod tests {
         let line = make_shaped_line("\u{200f}אב", &[(5, 0.), (3, 10.)], 20., &[]);
         let cluster = line.right_to_left_cluster_for_index(0);
         assert!(cluster.is_some_and(|(bytes, _)| bytes == (0..5)));
-        assert!(line.bidi_x_ranges_for_range(0..3).is_some_and(|spans| !spans.is_empty()));
+        assert!(
+            line.bidi_x_ranges_for_range(0..3)
+                .is_some_and(|spans| !spans.is_empty())
+        );
     }
 
     #[test]

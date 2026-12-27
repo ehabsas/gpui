@@ -215,7 +215,8 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.shaped.closest_caret_index_for_x(position.x - bounds.left())
+        line.shaped
+            .closest_caret_index_for_x(position.x - bounds.left())
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
