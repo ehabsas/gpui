@@ -105,23 +105,96 @@ impl ShapedLine {
     /// In right-to-left runs, logical byte order is opposite visual order. A
     /// ligature spanning multiple graphemes is divided evenly between them.
     pub fn caret_x_for_index(&self, index: usize) -> Pixels {
-        if let Some((cluster, x_range)) = self.right_to_left_cluster_for_index(index)
-            && let Some(cluster_text) = self.text.get(cluster.clone())
-            && let Some(before) = self.text.get(cluster.start..index)
-        {
-            let before_count = before.graphemes(true).count() as f32;
-            let total_count = cluster_text.graphemes(true).count().max(1) as f32;
-            return x_range.end - (x_range.end - x_range.start) * before_count / total_count;
+        let Some(cells) = self.bidi_cells() else {
+            return self.x_for_index(index);
+        };
+        if let Some(cell) = cells.iter().find(|cell| cell.bytes.contains(&index)) {
+            return cell.leading_x();
+        }
+        cells
+            .iter()
+            .max_by_key(|cell| cell.bytes.end)
+            .map_or(Pixels::ZERO, BidiCell::trailing_x)
+    }
+
+    /// Returns the byte boundary whose caret is closest to `x`.
+    ///
+    /// Use this instead of `closest_index_for_x` for text that may be right-to-left.
+    pub fn closest_caret_index_for_x(&self, x: Pixels) -> usize {
+        let Some(cells) = self.bidi_cells() else {
+            return self.layout.closest_index_for_x(x);
+        };
+        let distance = |cell: &BidiCell| {
+            if x < cell.x.start {
+                cell.x.start - x
+            } else {
+                (x - cell.x.end).max(Pixels::ZERO)
+            }
+        };
+        let Some(cell) = cells.iter().min_by(|a, b| {
+            distance(a)
+                .partial_cmp(&distance(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) else {
+            return 0;
+        };
+        if (x - cell.leading_x()).abs() <= (x - cell.trailing_x()).abs() {
+            cell.bytes.start
+        } else {
+            cell.bytes.end
+        }
+    }
+
+    /// One cell per grapheme, or `None` for lines with no right-to-left text.
+    fn bidi_cells(&self) -> Option<Vec<BidiCell>> {
+        if self.len() != self.text.len() || self.text.is_ascii() {
+            return None;
+        }
+        let levels = line_bidi_levels(&self.text);
+        if !levels.iter().any(|level| level.is_rtl()) {
+            return None;
         }
 
-        if index == self.len()
-            && let Some((last_index, _)) = self.text.grapheme_indices(true).next_back()
-            && let Some((_, x_range)) = self.right_to_left_cluster_for_index(last_index)
-        {
-            return x_range.start;
+        let mut glyphs = self.grapheme_start_glyphs();
+        glyphs.sort_by_key(|glyph| glyph.index);
+        let mut clusters: Vec<(usize, Pixels)> = Vec::new();
+        for glyph in glyphs {
+            match clusters.last_mut() {
+                Some((index, x)) if *index == glyph.index => *x = (*x).min(glyph.position.x),
+                _ => clusters.push((glyph.index, glyph.position.x)),
+            }
         }
+        let mut edges: Vec<Pixels> = clusters.iter().map(|&(_, x)| x).collect();
+        edges.push(self.width);
+        edges.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
-        self.x_for_index(index)
+        let mut cells = Vec::new();
+        for (position, &(start, x_start)) in clusters.iter().enumerate() {
+            let end = clusters
+                .get(position + 1)
+                .map_or(self.len(), |&(index, _)| index);
+            let x_end = edges
+                .iter()
+                .copied()
+                .find(|&x| x > x_start)
+                .unwrap_or(x_start);
+            let rtl = levels.get(start).is_some_and(|level| level.is_rtl());
+            let text = self.text.get(start..end)?;
+            let advance = (x_end - x_start) / text.graphemes(true).count().max(1) as f32;
+            for (ix, (offset, grapheme)) in text.grapheme_indices(true).enumerate() {
+                let x = if rtl {
+                    x_end - advance * (ix + 1) as f32
+                } else {
+                    x_start + advance * ix as f32
+                };
+                cells.push(BidiCell {
+                    bytes: start + offset..start + offset + grapheme.len(),
+                    x: x..x + advance,
+                    rtl,
+                });
+            }
+        }
+        Some(cells)
     }
 
     /// Returns visual x spans for a logical byte range in bidirectional text.
@@ -722,6 +795,22 @@ impl WrappedLine {
     }
 }
 
+struct BidiCell {
+    bytes: Range<usize>,
+    x: Range<Pixels>,
+    rtl: bool,
+}
+
+impl BidiCell {
+    fn leading_x(&self) -> Pixels {
+        if self.rtl { self.x.end } else { self.x.start }
+    }
+
+    fn trailing_x(&self) -> Pixels {
+        if self.rtl { self.x.start } else { self.x.end }
+    }
+}
+
 #[derive(Default)]
 struct DecorationCursor {
     ix: usize,
@@ -1142,6 +1231,33 @@ mod tests {
         assert_eq!(line.caret_x_for_index(2), px(20.));
         assert_eq!(line.caret_x_for_index(4), px(10.));
         assert_eq!(line.caret_x_for_index(6), px(0.));
+    }
+
+    #[test]
+    fn closest_caret_index_in_right_to_left_text() {
+        let line = make_shaped_line(
+            "\u{5d0}\u{5d1}\u{5d2}",
+            &[(4, 0.), (2, 10.), (0, 20.)],
+            30.,
+            &[],
+        );
+        for (x, index) in [(0., 6), (9., 4), (21., 2), (30., 0), (-5., 6), (40., 0)] {
+            assert_eq!(line.closest_caret_index_for_x(px(x)), index, "x={x}");
+        }
+    }
+
+    #[test]
+    fn digits_inside_right_to_left_text_run_left_to_right() {
+        // Two Hebrew letters, a space, then "12": drawn as 1 2 space bet alef.
+        let line = make_shaped_line(
+            "\u{5d0}\u{5d1} 12",
+            &[(5, 0.), (6, 10.), (4, 20.), (2, 30.), (0, 40.)],
+            50.,
+            &[],
+        );
+        assert_eq!(line.caret_x_for_index(5), px(0.));
+        assert_eq!(line.caret_x_for_index(6), px(10.));
+        assert_eq!(line.closest_caret_index_for_x(px(9.)), 6);
     }
 
     #[test]
