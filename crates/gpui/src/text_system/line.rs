@@ -272,6 +272,9 @@ impl ShapedLine {
         &self,
         index: usize,
     ) -> Option<(Range<usize>, Range<Pixels>)> {
+        if self.len() != self.text.len() || self.text.is_ascii() {
+            return None;
+        }
         let levels = line_bidi_levels(&self.text);
         if !levels.get(index).is_some_and(|level| level.is_rtl()) {
             return None;
@@ -1152,7 +1155,7 @@ mod tests {
         let cx = cx.add_empty_window();
         let color = hsla(0., 0., 0., 1.);
         let line = make_shaped_line(
-            "a \\u{5d0}\\u{5d1} b",
+            "a \u{5d0}\u{5d1} b",
             &[(0, 0.), (1, 10.), (4, 20.), (2, 30.), (6, 40.), (7, 50.)],
             60.,
             &[],
