@@ -145,34 +145,8 @@ impl ShapedLine {
         }
     }
 
-    /// One visual cluster per grapheme, or `None` for lines with no right-to-left text.
+    /// One cell per grapheme, or `None` for lines with no right-to-left text.
     fn bidi_cells(&self) -> Option<Vec<BidiCell>> {
-        let clusters = self.bidi_clusters()?;
-        let mut cells = Vec::new();
-        for cluster in clusters {
-            let text = self.text.get(cluster.bytes.clone())?;
-            let count = text.graphemes(true).count().max(1) as f32;
-            let advance = (cluster.x.end - cluster.x.start) / count;
-            for (ix, (offset, grapheme)) in text.grapheme_indices(true).enumerate() {
-                let x = if cluster.rtl {
-                    cluster.x.end - advance * (ix + 1) as f32
-                } else {
-                    cluster.x.start + advance * ix as f32
-                };
-                cells.push(BidiCell {
-                    bytes: cluster.bytes.start + offset
-                        ..cluster.bytes.start + offset + grapheme.len(),
-                    x: x..x + advance,
-                    rtl: cluster.rtl,
-                });
-            }
-        }
-        Some(cells)
-    }
-
-    /// Returns shaped clusters in visual order, preserving shaping order when
-    /// multiple clusters share the same x coordinate.
-    fn bidi_clusters(&self) -> Option<Vec<BidiCluster>> {
         if self.len() != self.text.len() || self.text.is_ascii() {
             return None;
         }
@@ -181,66 +155,104 @@ impl ShapedLine {
             return None;
         }
 
-        // First group glyphs by logical cluster while retaining the original
-        // shaping order. That order is significant for equal-x clusters.
+        let mut glyphs = self.grapheme_start_glyphs();
+        glyphs.sort_by_key(|glyph| glyph.index);
         let mut clusters: Vec<(usize, Pixels)> = Vec::new();
-        for glyph in self.grapheme_start_glyphs() {
-            match clusters.iter_mut().find(|(index, _)| *index == glyph.index) {
-                Some((_, x)) => *x = (*x).min(glyph.position.x),
-                None => clusters.push((glyph.index, glyph.position.x)),
+        for glyph in glyphs {
+            match clusters.last_mut() {
+                Some((index, x)) if *index == glyph.index => *x = (*x).min(glyph.position.x),
+                _ => clusters.push((glyph.index, glyph.position.x)),
             }
         }
+        let mut edges: Vec<Pixels> = clusters.iter().map(|&(_, x)| x).collect();
+        edges.push(self.width);
+        edges.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
-        // Stable sorting by visual x keeps the shaper's glyph order for ties.
-        clusters.sort_by(|a, b| {
-            a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let mut logical_starts: Vec<usize> =
-            clusters.iter().map(|(index, _)| *index).collect();
-        logical_starts.sort_unstable();
-        logical_starts.dedup();
-
-        let mut visual = Vec::with_capacity(clusters.len());
+        let mut cells = Vec::new();
         for (position, &(start, x_start)) in clusters.iter().enumerate() {
-            let logical_position = logical_starts.binary_search(&start).ok()?;
-            let end = logical_starts
-                .get(logical_position + 1)
-                .copied()
-                .unwrap_or(self.len());
-
-            // In visual order, the first cluster at a shared x has zero
-            // advance; the last cluster at that x owns the following interval.
+            let end = clusters
+                .get(position + 1)
+                .map_or(self.len(), |&(index, _)| index);
+            // If the next logical cluster starts at the same x coordinate,
+            // this cluster has zero advance. Do not give both clusters the
+            // full width up to the next distinct edge.
             let next_x = clusters.get(position + 1).map(|&(_, x)| x);
             let x_end = if next_x == Some(x_start) {
                 x_start
             } else {
-                clusters
+                edges
                     .iter()
-                    .skip(position + 1)
-                    .map(|&(_, x)| x)
+                    .copied()
                     .find(|&x| x > x_start)
-                    .unwrap_or(self.width)
+                    .unwrap_or(x_start)
             };
-
-            visual.push(BidiCluster {
-                bytes: start..end,
-                x: x_start..x_end,
-                rtl: levels.get(start).is_some_and(|level| level.is_rtl()),
-            });
+            let rtl = levels.get(start).is_some_and(|level| level.is_rtl());
+            let text = self.text.get(start..end)?;
+            let advance = (x_end - x_start) / text.graphemes(true).count().max(1) as f32;
+            for (ix, (offset, grapheme)) in text.grapheme_indices(true).enumerate() {
+                let x = if rtl {
+                    x_end - advance * (ix + 1) as f32
+                } else {
+                    x_start + advance * ix as f32
+                };
+                cells.push(BidiCell {
+                    bytes: start + offset..start + offset + grapheme.len(),
+                    x: x..x + advance,
+                    rtl,
+                });
+            }
         }
-        Some(visual)
+        Some(cells)
     }
 
     /// Returns visual x spans for a logical byte range in bidirectional text.
     /// A mixed-direction selection may consist of multiple disjoint spans.
     /// Returns no spans when the line contains no right-to-left text.
     pub fn bidi_x_ranges_for_range(&self, range: Range<usize>) -> Option<Vec<Range<Pixels>>> {
-        let clusters = self.bidi_clusters()?;
+        if self.len() != self.text.len() || self.text.is_ascii() {
+            return None;
+        }
+        let levels = line_bidi_levels(&self.text);
+        if !levels.iter().any(|level| level.is_rtl()) {
+            return None;
+        }
+
+        let glyphs = self.grapheme_start_glyphs();
+        let mut starts: Vec<usize> = glyphs.iter().map(|glyph| glyph.index).collect();
+        starts.sort_unstable();
+        starts.dedup();
+
         let mut spans = Vec::new();
-        for cluster in clusters {
-            let selected = range.start.max(cluster.bytes.start)
-                ..range.end.min(cluster.bytes.end);
-            if selected.start >= selected.end || cluster.x.start == cluster.x.end {
+        for (position, &start) in starts.iter().enumerate() {
+            let end = starts.get(position + 1).copied().unwrap_or(self.len());
+            let selected = range.start.max(start)..range.end.min(end);
+            if selected.start >= selected.end {
+                continue;
+            }
+            let x_start = glyphs
+                .iter()
+                .filter(|glyph| glyph.index == start)
+                .map(|glyph| glyph.position.x)
+                .reduce(Pixels::min)?;
+            let next_start = starts.get(position + 1).copied();
+            let next_x = next_start.and_then(|next_start| {
+                glyphs
+                    .iter()
+                    .filter(|glyph| glyph.index == next_start)
+                    .map(|glyph| glyph.position.x)
+                    .reduce(Pixels::min)
+            });
+            let x_end = if next_x == Some(x_start) {
+                x_start
+            } else {
+                glyphs
+                    .iter()
+                    .filter(|glyph| glyph.index != start && glyph.position.x > x_start)
+                    .map(|glyph| glyph.position.x)
+                    .reduce(Pixels::min)
+                    .unwrap_or(self.width)
+            };
+            if x_start == x_end {
                 continue;
             }
             let grapheme_count = |bytes: Range<usize>| {
@@ -248,14 +260,14 @@ impl ShapedLine {
                     .get(bytes)
                     .map_or(0, |text| text.graphemes(true).count()) as f32
             };
-            let total = grapheme_count(cluster.bytes.clone()).max(1.);
-            let from = grapheme_count(cluster.bytes.start..selected.start) / total;
-            let to = grapheme_count(cluster.bytes.start..selected.end) / total;
-            let width = cluster.x.end - cluster.x.start;
-            spans.push(if cluster.rtl {
-                cluster.x.end - width * to..cluster.x.end - width * from
+            let total = grapheme_count(start..end).max(1.);
+            let from = grapheme_count(start..selected.start) / total;
+            let to = grapheme_count(start..selected.end) / total;
+            let width = x_end - x_start;
+            spans.push(if levels.get(start).is_some_and(|level| level.is_rtl()) {
+                x_end - width * to..x_end - width * from
             } else {
-                cluster.x.start + width * from..cluster.x.start + width * to
+                x_start + width * from..x_start + width * to
             });
         }
 
@@ -267,9 +279,7 @@ impl ShapedLine {
         let mut merged: Vec<Range<Pixels>> = Vec::new();
         for span in spans {
             match merged.last_mut() {
-                Some(last) if span.start <= last.end + px(0.5) => {
-                    last.end = last.end.max(span.end)
-                }
+                Some(last) if span.start <= last.end + px(0.5) => last.end = last.end.max(span.end),
                 _ => merged.push(span),
             }
         }
@@ -358,11 +368,54 @@ impl ShapedLine {
         &self,
         index: usize,
     ) -> Option<(Range<usize>, Range<Pixels>)> {
-        let cluster = self
-            .bidi_clusters()?
-            .into_iter()
-            .find(|cluster| cluster.bytes.contains(&index) && cluster.rtl)?;
-        Some((cluster.bytes, cluster.x))
+        if self.len() != self.text.len() || self.text.is_ascii() {
+            return None;
+        }
+        let levels = line_bidi_levels(&self.text);
+        if !levels.get(index).is_some_and(|level| level.is_rtl()) {
+            return None;
+        }
+        let glyphs = self.grapheme_start_glyphs();
+        let cluster_start = glyphs
+            .iter()
+            .map(|glyph| glyph.index)
+            .filter(|&glyph_index| glyph_index <= index)
+            .max()?;
+        // A character can have no glyph of its own (for example, a formatting
+        // control). Do not accidentally treat the preceding LTR cluster as RTL.
+        if !levels
+            .get(cluster_start)
+            .is_some_and(|level| level.is_rtl())
+        {
+            return None;
+        }
+        let cluster_end = glyphs
+            .iter()
+            .map(|glyph| glyph.index)
+            .filter(|&glyph_index| glyph_index > cluster_start)
+            .min()
+            .unwrap_or(self.len());
+        let x_start = glyphs
+            .iter()
+            .filter(|glyph| glyph.index == cluster_start)
+            .map(|glyph| glyph.position.x)
+            .reduce(Pixels::min)?;
+        let next_x = glyphs
+            .iter()
+            .filter(|glyph| glyph.index == cluster_end)
+            .map(|glyph| glyph.position.x)
+            .reduce(Pixels::min);
+        let x_end = if next_x == Some(x_start) {
+            x_start
+        } else {
+            glyphs
+                .iter()
+                .filter(|glyph| glyph.index != cluster_start && glyph.position.x > x_start)
+                .map(|glyph| glyph.position.x)
+                .reduce(Pixels::min)
+                .unwrap_or(self.width)
+        };
+        Some((cluster_start..cluster_end, x_start..x_end))
     }
 
     fn grapheme_start_glyphs(&self) -> Vec<&ShapedGlyph> {
@@ -780,12 +833,6 @@ impl WrappedLine {
             window,
         )
     }
-}
-
-struct BidiCluster {
-    bytes: Range<usize>,
-    x: Range<Pixels>,
-    rtl: bool,
 }
 
 struct BidiCell {
@@ -1267,32 +1314,30 @@ mod tests {
 
     #[test]
     fn rtl_zero_advance_clusters_do_not_overlap_the_next_cluster() {
-        // The first RTL cluster has zero advance at x=20. The following
-        // clusters occupy 20..30 and 10..20 respectively.
+        // Shaping order is visual for this RTL run: index 4, then 2, then 0.
+        // The first cluster at x=20 (index 2) has zero advance; index 0 owns
+        // the following 20..30 interval.
         let line = make_shaped_line("אבג", &[(0, 20.), (2, 20.), (4, 10.)], 30., &[]);
 
         assert_eq!(
             line.right_to_left_cluster_for_index(0),
-            Some((0..2, px(20.)..px(20.)))
+            Some((0..2, px(20.)..px(30.)))
         );
         assert_eq!(
             line.right_to_left_cluster_for_index(2),
-            Some((2..4, px(20.)..px(30.)))
+            Some((2..4, px(20.)..px(20.)))
         );
         assert_eq!(
             line.right_to_left_cluster_for_index(4),
             Some((4..6, px(10.)..px(20.)))
         );
-        assert_eq!(line.caret_x_for_index(0), px(20.));
-        assert_eq!(line.caret_x_for_index(2), px(30.));
+        assert_eq!(line.caret_x_for_index(0), px(30.));
+        assert_eq!(line.caret_x_for_index(2), px(20.));
         assert_eq!(line.caret_x_for_index(4), px(20.));
         assert_eq!(line.caret_x_for_index(6), px(10.));
         assert_eq!(line.closest_caret_index_for_x(px(15.)), 4);
-        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![]));
-        assert_eq!(
-            line.bidi_x_ranges_for_range(2..4),
-            Some(vec![px(20.)..px(30.)])
-        );
+        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![px(20.)..px(30.)]));
+        assert_eq!(line.bidi_x_ranges_for_range(2..4), Some(vec![]));
         assert_eq!(
             line.bidi_x_ranges_for_range(4..6),
             Some(vec![px(10.)..px(20.)])
