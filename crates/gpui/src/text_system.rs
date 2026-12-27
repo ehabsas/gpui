@@ -1965,7 +1965,6 @@ mod baseline_offset_tests {
     }
 }
 
-
 /// The natural reading direction of a piece of text, inferred from its first
 /// strong directional character according to the Unicode Bidirectional Algorithm.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1983,9 +1982,9 @@ pub enum TextDirection {
 pub fn natural_text_direction(text: &str) -> TextDirection {
     for character in text.chars() {
         match unicode_bidi::bidi_class(character) {
-            unicode_bidi::BidiClass::R
-            | unicode_bidi::BidiClass::AL
-            => return TextDirection::RightToLeft,
+            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => {
+                return TextDirection::RightToLeft;
+            }
             unicode_bidi::BidiClass::L => return TextDirection::LeftToRight,
             _ => {}
         }
@@ -1999,11 +1998,23 @@ mod text_direction_tests {
 
     #[test]
     fn natural_direction_uses_first_strong_character() {
-        assert_eq!(natural_text_direction("العربية"), TextDirection::RightToLeft);
+        assert_eq!(
+            natural_text_direction("العربية"),
+            TextDirection::RightToLeft
+        );
         assert_eq!(natural_text_direction("עברית"), TextDirection::RightToLeft);
-        assert_eq!(natural_text_direction("English العربية"), TextDirection::LeftToRight);
-        assert_eq!(natural_text_direction("123 العربية"), TextDirection::RightToLeft);
+        assert_eq!(
+            natural_text_direction("English العربية"),
+            TextDirection::LeftToRight
+        );
+        assert_eq!(
+            natural_text_direction("123 العربية"),
+            TextDirection::RightToLeft
+        );
         assert_eq!(natural_text_direction("123"), TextDirection::LeftToRight);
-        assert_eq!(natural_text_direction("— العربية"), TextDirection::RightToLeft);
+        assert_eq!(
+            natural_text_direction("— العربية"),
+            TextDirection::RightToLeft
+        );
     }
 }
