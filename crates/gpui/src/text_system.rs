@@ -1964,3 +1964,51 @@ mod baseline_offset_tests {
         assert_eq!(layout.baseline_offset(line_height), baseline);
     }
 }
+
+
+/// The natural reading direction of a piece of text, inferred from its first
+/// strong directional character according to the Unicode Bidirectional Algorithm.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextDirection {
+    /// Left-to-right, including text with no strong directional character.
+    #[default]
+    LeftToRight,
+    /// Right-to-left.
+    RightToLeft,
+}
+
+/// Returns the natural reading direction of `text`, based on its first strong
+/// directional character. Numbers, punctuation, and whitespace do not determine
+/// the direction. Text without a strong directional character defaults to LTR.
+pub fn natural_text_direction(text: &str) -> TextDirection {
+    for character in text.chars() {
+        match unicode_bidi::bidi_class(character) {
+            unicode_bidi::BidiClass::R
+            | unicode_bidi::BidiClass::AL
+            | unicode_bidi::BidiClass::RLE
+            | unicode_bidi::BidiClass::RLO
+            | unicode_bidi::BidiClass::RLI => return TextDirection::RightToLeft,
+            unicode_bidi::BidiClass::L
+            | unicode_bidi::BidiClass::LRE
+            | unicode_bidi::BidiClass::LRO
+            | unicode_bidi::BidiClass::LRI => return TextDirection::LeftToRight,
+            _ => {}
+        }
+    }
+    TextDirection::LeftToRight
+}
+
+#[cfg(test)]
+mod text_direction_tests {
+    use super::*;
+
+    #[test]
+    fn natural_direction_uses_first_strong_character() {
+        assert_eq!(natural_text_direction("العربية"), TextDirection::RightToLeft);
+        assert_eq!(natural_text_direction("עברית"), TextDirection::RightToLeft);
+        assert_eq!(natural_text_direction("English العربية"), TextDirection::LeftToRight);
+        assert_eq!(natural_text_direction("123 العربية"), TextDirection::RightToLeft);
+        assert_eq!(natural_text_direction("123"), TextDirection::LeftToRight);
+        assert_eq!(natural_text_direction("— العربية"), TextDirection::RightToLeft);
+    }
+}
