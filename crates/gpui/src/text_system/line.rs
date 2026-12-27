@@ -1082,6 +1082,18 @@ fn decoration_start(start: Pixels, end: Pixels, font_size: Pixels) -> Pixels {
     }
 }
 
+fn background_for_glyph(decoration_runs: &[DecorationRun], glyph_index: usize) -> Option<Hsla> {
+    let mut start = 0;
+    for run in decoration_runs {
+        let end = start + run.len as usize;
+        if (start..end).contains(&glyph_index) {
+            return run.background_color;
+        }
+        start = end;
+    }
+    None
+}
+
 fn background_bounds(
     mut origin: Point<Pixels>,
     end_x: Pixels,
@@ -1103,12 +1115,10 @@ fn paint_line_background(
         for placed in line.rows() {
             let row_y = placed.origin.y;
             let mut current_background: Option<(Pixels, Hsla)> = None;
-            let mut decorations = DecorationCursor::default();
             for (_, glyphs) in placed.row.runs() {
                 for glyph in glyphs {
                     let glyph_x = placed.glyph_x(glyph);
-                    let (_, decoration) = decorations.seek(decoration_runs, glyph.index);
-                    let glyph_background = decoration.and_then(|run| run.background_color);
+                    let glyph_background = background_for_glyph(decoration_runs, glyph.index);
                     if current_background
                         .as_ref()
                         .is_some_and(|(_, current)| Some(*current) != glyph_background)
@@ -1200,7 +1210,7 @@ mod tests {
     }
 
     #[test]
-    fn decoration_cursor_supports_visual_glyph_order() {
+    fn background_lookup_uses_logical_byte_indices() {
         let first = Hsla::white();
         let second = Hsla {
             h: 0.,
@@ -1224,10 +1234,9 @@ mod tests {
                 strikethrough: None,
             },
         ];
-        let mut cursor = DecorationCursor::default();
-        assert_eq!(cursor.seek(&runs, 4).1.and_then(|run| run.background_color), Some(second));
-        assert_eq!(cursor.seek(&runs, 0).1.and_then(|run| run.background_color), Some(first));
-        assert_eq!(cursor.seek(&runs, 5).1.and_then(|run| run.background_color), None);
+        assert_eq!(background_for_glyph(&runs, 4), Some(second));
+        assert_eq!(background_for_glyph(&runs, 0), Some(first));
+        assert_eq!(background_for_glyph(&runs, 5), None);
     }
 
     #[test]
@@ -1305,30 +1314,32 @@ mod tests {
 
     #[test]
     fn rtl_zero_advance_clusters_do_not_overlap_the_next_cluster() {
-        // Shaping order is visual for this RTL run: index 4, then 2, then 0.
-        // The first cluster at x=20 (index 2) has zero advance; index 0 owns
-        // the following 20..30 interval.
-        let line = make_shaped_line("אבג", &[(0, 20.), (2, 20.), (4, 10.)], 30., &[]);
+        // The first RTL cluster has zero advance at x=20. The following
+        // clusters occupy 20..30 and 10..20 respectively.
+        let line = make_shaped_line("אבג", &[(4, 10.), (2, 20.), (0, 20.)], 30., &[]);
 
         assert_eq!(
             line.right_to_left_cluster_for_index(0),
-            Some((0..2, px(20.)..px(30.)))
+            Some((0..2, px(20.)..px(20.)))
         );
         assert_eq!(
             line.right_to_left_cluster_for_index(2),
-            Some((2..4, px(20.)..px(20.)))
+            Some((2..4, px(20.)..px(30.)))
         );
         assert_eq!(
             line.right_to_left_cluster_for_index(4),
             Some((4..6, px(10.)..px(20.)))
         );
-        assert_eq!(line.caret_x_for_index(0), px(30.));
-        assert_eq!(line.caret_x_for_index(2), px(20.));
+        assert_eq!(line.caret_x_for_index(0), px(20.));
+        assert_eq!(line.caret_x_for_index(2), px(30.));
         assert_eq!(line.caret_x_for_index(4), px(20.));
         assert_eq!(line.caret_x_for_index(6), px(10.));
         assert_eq!(line.closest_caret_index_for_x(px(15.)), 4);
-        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![px(20.)..px(30.)]));
-        assert_eq!(line.bidi_x_ranges_for_range(2..4), Some(vec![]));
+        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![]));
+        assert_eq!(
+            line.bidi_x_ranges_for_range(2..4),
+            Some(vec![px(20.)..px(30.)])
+        );
         assert_eq!(
             line.bidi_x_ranges_for_range(4..6),
             Some(vec![px(10.)..px(20.)])

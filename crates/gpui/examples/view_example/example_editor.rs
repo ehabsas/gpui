@@ -442,7 +442,7 @@ impl Element for EditorText {
         let cursor = if is_focused && cursor_visible && !is_placeholder {
             let (cursor_line, offset_in_line) = cursor_line_and_offset(&content, cursor_offset);
             let cursor_line = cursor_line.min(lines.len().saturating_sub(1));
-            let cursor_x = lines[cursor_line].x_for_index(offset_in_line);
+            let cursor_x = lines[cursor_line].caret_x_for_index(offset_in_line);
             Some(fill(
                 Bounds::new(
                     point(
