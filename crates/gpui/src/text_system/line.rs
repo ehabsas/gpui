@@ -1,10 +1,10 @@
 use crate::{
-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point,
+    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point, ShapedRun,
     RenderGlyphParams, Result, ShapedGlyph, SharedString, StrikethroughStyle, TextAlign,
     UnderlineStyle, Window, WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 use std::{ops::Range, sync::Arc};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -188,6 +188,84 @@ impl ShapedLine {
             }
         }
         Some(merged)
+    }
+
+    /// Returns the visual cell occupied by a right-to-left glyph cluster and a
+    /// copy of the line recolored for painting that cell.
+    ///
+    /// Repainting the original shaped line under a clip preserves contextual
+    /// Arabic joining and ink that overhangs the cluster's advance.
+    pub fn right_to_left_cell_for_index(
+        &self,
+        index: usize,
+        color: Hsla,
+        window: &Window,
+    ) -> Option<(Range<Pixels>, ShapedLine)> {
+        let (cluster, advance) = self.right_to_left_cluster_for_index(index)?;
+        let scale_factor = window.scale_factor();
+        let span = self
+            .layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(move |glyph| (run.font_id, glyph)))
+            .filter(|(_, glyph)| cluster.contains(&glyph.index))
+            .filter_map(|(font_id, glyph)| {
+                let ink = window
+                    .text_system()
+                    .raster_bounds(&RenderGlyphParams {
+                        font_id,
+                        glyph_id: glyph.id,
+                        font_size: self.layout.font_size,
+                        subpixel_variant: Point::default(),
+                        scale_factor,
+                        is_emoji: glyph.is_emoji,
+                        subpixel_rendering: false,
+                        dilation: 0,
+                    })
+                    .ok()?;
+                let ink_start = glyph.position.x + px(ink.origin.x.0 as f32 / scale_factor);
+                let ink_end = ink_start + px(ink.size.width.0 as f32 / scale_factor);
+                (ink.size.width.0 > 0).then_some(ink_start..ink_end)
+            })
+            .fold(advance, |span, ink| {
+                span.start.min(ink.start)..span.end.max(ink.end)
+            });
+
+        let runs = self
+            .layout
+            .runs
+            .iter()
+            .map(|run| ShapedRun {
+                font_id: run.font_id,
+                glyphs: run
+                    .glyphs
+                    .iter()
+                    .map(|glyph| ShapedGlyph {
+                        position: point(glyph.position.x - span.start, glyph.position.y),
+                        ..glyph.clone()
+                    })
+                    .collect(),
+            })
+            .collect();
+        let line = ShapedLine {
+            layout: Arc::new(LineLayout {
+                font_size: self.layout.font_size,
+                width: span.end - span.start,
+                ascent: self.layout.ascent,
+                descent: self.layout.descent,
+                runs,
+                len: self.len(),
+            }),
+            text: self.text.clone(),
+            decoration_runs: smallvec![DecorationRun {
+                len: self.len() as u32,
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }],
+        };
+        Some((span, line))
     }
 
     fn right_to_left_cluster_for_index(
@@ -872,63 +950,76 @@ fn decoration_start(start: Pixels, end: Pixels, font_size: Pixels) -> Pixels {
     }
 }
 
+fn background_for_glyph(decoration_runs: &[DecorationRun], glyph_index: usize) -> Option<Hsla> {
+    let mut start = 0;
+    for run in decoration_runs {
+        let end = start + run.len as usize;
+        if (start..end).contains(&glyph_index) {
+            return run.background_color;
+        }
+        start = end;
+    }
+    None
+}
+
+fn background_bounds(
+    mut origin: Point<Pixels>,
+    end_x: Pixels,
+    glyph_width: Pixels,
+) -> (Point<Pixels>, Pixels) {
+    if origin.x == end_x {
+        origin.x -= glyph_width.half();
+    }
+    (origin, end_x - origin.x)
+}
+
 fn paint_line_background(
     line: PlacedLine<'_>,
     decoration_runs: &[DecorationRun],
     window: &mut Window,
 ) -> Result<()> {
     window.paint_layer(|window| {
-        let mut decorations = DecorationCursor::default();
         let line_height = line.line_height;
         for placed in line.rows() {
             let row_y = placed.origin.y;
-            let mut active = 0..0;
             let mut current_background: Option<(Pixels, Hsla)> = None;
             for (_, glyphs) in placed.row.runs() {
                 for glyph in glyphs {
-                    if active.contains(&glyph.index) {
-                        continue;
-                    }
                     let glyph_x = placed.glyph_x(glyph);
-                    let mut finished_background = None;
-                    let (range, style_run) = decorations.seek(decoration_runs, glyph.index);
-                    active = range;
-
-                    if let Some(style_run) = style_run {
-                        if let Some((_, background_color)) = &mut current_background
-                            && style_run.background_color.as_ref() != Some(background_color)
-                        {
-                            finished_background = current_background.take();
+                    let glyph_background = background_for_glyph(decoration_runs, glyph.index);
+                    if current_background
+                        .as_ref()
+                        .is_some_and(|(_, current)| Some(*current) != glyph_background)
+                    {
+                        if let Some((start, color)) = current_background.take() {
+                            let (origin, width) =
+                                background_bounds(point(start, row_y), glyph_x, line.layout.font_size);
+                            window.paint_quad(fill(
+                                Bounds {
+                                    origin,
+                                    size: size(width, line_height),
+                                },
+                                color,
+                            ));
                         }
-                        if let Some(run_background) = style_run.background_color {
-                            current_background.get_or_insert((glyph_x, run_background));
-                        }
-                    } else {
-                        finished_background = current_background.take();
                     }
-
-                    if let Some((start, background_color)) = finished_background {
-                        let start = decoration_start(start, glyph_x, line.layout.font_size);
-                        window.paint_quad(fill(
-                            Bounds {
-                                origin: point(start, row_y),
-                                size: size(glyph_x - start, line_height),
-                            },
-                            background_color,
-                        ));
+                    if current_background.is_none()
+                        && let Some(color) = glyph_background
+                    {
+                        current_background = Some((glyph_x, color));
                     }
                 }
             }
 
-            if let Some((start, background_color)) = current_background {
-                let end = placed.end_x();
-                let start = decoration_start(start, end, line.layout.font_size);
+            if let Some((start, color)) = current_background {
+                let (origin, width) =
+                    background_bounds(point(start, row_y), placed.end_x(), line.layout.font_size);
                 window.paint_quad(fill(
                     Bounds {
-                        origin: point(start, row_y),
-                        size: size(end - start, line_height),
+                        origin,
+                        size: size(width, line_height),
                     },
-                    background_color,
+                    color,
                 ));
             }
         }
@@ -984,6 +1075,39 @@ mod tests {
     }
 
     #[test]
+    fn background_lookup_uses_logical_byte_indices() {
+        let first = Hsla::white();
+        let second = Hsla { h: 0., s: 0., l: 0., a: 1. };
+        let runs = [
+            DecorationRun {
+                len: 2,
+                color: second,
+                background_color: Some(first),
+                underline: None,
+                strikethrough: None,
+            },
+            DecorationRun {
+                len: 3,
+                color: second,
+                background_color: Some(second),
+                underline: None,
+                strikethrough: None,
+            },
+        ];
+        assert_eq!(background_for_glyph(&runs, 4), Some(second));
+        assert_eq!(background_for_glyph(&runs, 0), Some(first));
+        assert_eq!(background_for_glyph(&runs, 5), None);
+    }
+
+    #[test]
+    fn zero_advance_background_has_visible_bounds() {
+        let origin = point(px(12.), px(4.));
+        let (adjusted, width) = background_bounds(origin, px(12.), px(8.));
+        assert_eq!(adjusted, point(px(8.), px(4.)));
+        assert_eq!(width, px(4.));
+    }
+
+    #[test]
     fn bidi_selection_ranges_follow_visual_order() {
         let line = make_shaped_line(
             "\u{5d0}\u{5d1}\u{5d2}",
@@ -1021,6 +1145,40 @@ mod tests {
             line.bidi_x_ranges_for_range(0..4),
             Some(vec![px(0.)..px(20.), px(30.)..px(40.)])
         );
+    }
+
+    #[gpui::test]
+    fn right_to_left_cell_preserves_context_and_cluster_width(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let color = hsla(0., 0., 0., 1.);
+        let line = make_shaped_line(
+            "a \\u{5d0}\\u{5d1} b",
+            &[(0, 0.), (1, 10.), (4, 20.), (2, 30.), (6, 40.), (7, 50.)],
+            60.,
+            &[],
+        );
+
+        cx.update(|window, _| {
+            let (span, cell) = line
+                .right_to_left_cell_for_index(2, color, window)
+                .expect("RTL glyph cluster exists");
+            assert_eq!(span, px(30.)..px(40.));
+            assert_eq!(cell.width(), px(10.));
+            assert_eq!(cell.text, line.text);
+            assert!(
+                line.right_to_left_cell_for_index(0, color, window)
+                    .is_none()
+            );
+            assert!(
+                line.right_to_left_cell_for_index(line.len(), color, window)
+                    .is_none()
+            );
+            assert!(
+                line.with_len(4)
+                    .right_to_left_cell_for_index(2, color, window)
+                    .is_none()
+            );
+        });
     }
 
     #[gpui::test]
