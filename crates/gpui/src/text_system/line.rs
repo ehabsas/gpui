@@ -1,7 +1,7 @@
 use crate::{
-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point, ShapedGlyph,
-    RenderGlyphParams, Result, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window,
-    WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point,
+    RenderGlyphParams, Result, ShapedGlyph, SharedString, StrikethroughStyle, TextAlign,
+    UnderlineStyle, Window, WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
@@ -148,12 +148,21 @@ impl ShapedLine {
             if selected.start >= selected.end {
                 continue;
             }
-            let x_start = glyphs.iter().filter(|glyph| glyph.index == start)
-                .map(|glyph| glyph.position.x).reduce(Pixels::min)?;
-            let x_end = glyphs.iter().filter(|glyph| glyph.index != start && glyph.position.x > x_start)
-                .map(|glyph| glyph.position.x).reduce(Pixels::min).unwrap_or(self.width);
+            let x_start = glyphs
+                .iter()
+                .filter(|glyph| glyph.index == start)
+                .map(|glyph| glyph.position.x)
+                .reduce(Pixels::min)?;
+            let x_end = glyphs
+                .iter()
+                .filter(|glyph| glyph.index != start && glyph.position.x > x_start)
+                .map(|glyph| glyph.position.x)
+                .reduce(Pixels::min)
+                .unwrap_or(self.width);
             let grapheme_count = |bytes: Range<usize>| {
-                self.text.get(bytes).map_or(0, |text| text.graphemes(true).count()) as f32
+                self.text
+                    .get(bytes)
+                    .map_or(0, |text| text.graphemes(true).count()) as f32
             };
             let total = grapheme_count(start..end).max(1.);
             let from = grapheme_count(start..selected.start) / total;
@@ -166,7 +175,11 @@ impl ShapedLine {
             });
         }
 
-        spans.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+        spans.sort_by(|a, b| {
+            a.start
+                .partial_cmp(&b.start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         let mut merged: Vec<Range<Pixels>> = Vec::new();
         for span in spans {
             match merged.last_mut() {
@@ -177,27 +190,52 @@ impl ShapedLine {
         Some(merged)
     }
 
-    fn right_to_left_cluster_for_index(&self, index: usize) -> Option<(Range<usize>, Range<Pixels>)> {
+    fn right_to_left_cluster_for_index(
+        &self,
+        index: usize,
+    ) -> Option<(Range<usize>, Range<Pixels>)> {
         let levels = line_bidi_levels(&self.text);
         if !levels.get(index).is_some_and(|level| level.is_rtl()) {
             return None;
         }
         let glyphs = self.grapheme_start_glyphs();
-        let cluster_start = glyphs.iter().map(|glyph| glyph.index)
-            .filter(|&glyph_index| glyph_index <= index).max()?;
-        let cluster_end = glyphs.iter().map(|glyph| glyph.index)
-            .filter(|&glyph_index| glyph_index > cluster_start).min().unwrap_or(self.len());
-        let x_start = glyphs.iter().filter(|glyph| glyph.index == cluster_start)
-            .map(|glyph| glyph.position.x).reduce(Pixels::min)?;
-        let x_end = glyphs.iter().filter(|glyph| glyph.index != cluster_start && glyph.position.x > x_start)
-            .map(|glyph| glyph.position.x).reduce(Pixels::min).unwrap_or(self.width);
+        let cluster_start = glyphs
+            .iter()
+            .map(|glyph| glyph.index)
+            .filter(|&glyph_index| glyph_index <= index)
+            .max()?;
+        let cluster_end = glyphs
+            .iter()
+            .map(|glyph| glyph.index)
+            .filter(|&glyph_index| glyph_index > cluster_start)
+            .min()
+            .unwrap_or(self.len());
+        let x_start = glyphs
+            .iter()
+            .filter(|glyph| glyph.index == cluster_start)
+            .map(|glyph| glyph.position.x)
+            .reduce(Pixels::min)?;
+        let x_end = glyphs
+            .iter()
+            .filter(|glyph| glyph.index != cluster_start && glyph.position.x > x_start)
+            .map(|glyph| glyph.position.x)
+            .reduce(Pixels::min)
+            .unwrap_or(self.width);
         Some((cluster_start..cluster_end, x_start..x_end))
     }
 
     fn grapheme_start_glyphs(&self) -> Vec<&ShapedGlyph> {
-        let starts: Vec<usize> = self.text.grapheme_indices(true).map(|(start, _)| start).collect();
-        self.layout.runs.iter().flat_map(|run| run.glyphs.iter())
-            .filter(|glyph| starts.binary_search(&glyph.index).is_ok()).collect()
+        let starts: Vec<usize> = self
+            .text
+            .grapheme_indices(true)
+            .map(|(start, _)| start)
+            .collect();
+        self.layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .filter(|glyph| starts.binary_search(&glyph.index).is_ok())
+            .collect()
     }
 
     /// Paint the line of text to the window.
@@ -639,7 +677,8 @@ fn line_bidi_levels(text: &str) -> Vec<Level> {
     for paragraph in &bidi.paragraphs {
         let range = paragraph.range.clone();
         let reordered = bidi.reordered_levels(paragraph, range.clone());
-        if let (Some(target), Some(source)) = (levels.get_mut(range.clone()), reordered.get(range)) {
+        if let (Some(target), Some(source)) = (levels.get_mut(range.clone()), reordered.get(range))
+        {
             target.copy_from_slice(source);
         }
     }
@@ -948,11 +987,22 @@ mod tests {
     fn bidi_selection_ranges_follow_visual_order() {
         let line = make_shaped_line(
             "\u{5d0}\u{5d1}\u{5d2}",
-            &[(0, 20.), (2, 10.), (4, 0.)], 30., &[],
+            &[(0, 20.), (2, 10.), (4, 0.)],
+            30.,
+            &[],
         );
-        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![px(20.)..px(30.)]));
-        assert_eq!(line.bidi_x_ranges_for_range(2..6), Some(vec![px(0.)..px(20.)]));
-        assert_eq!(line.bidi_x_ranges_for_range(0..6), Some(vec![px(0.)..px(30.)]));
+        assert_eq!(
+            line.bidi_x_ranges_for_range(0..2),
+            Some(vec![px(20.)..px(30.)])
+        );
+        assert_eq!(
+            line.bidi_x_ranges_for_range(2..6),
+            Some(vec![px(0.)..px(20.)])
+        );
+        assert_eq!(
+            line.bidi_x_ranges_for_range(0..6),
+            Some(vec![px(0.)..px(30.)])
+        );
         assert_eq!(line.caret_x_for_index(0), px(30.));
         assert_eq!(line.caret_x_for_index(2), px(20.));
         assert_eq!(line.caret_x_for_index(4), px(10.));
@@ -963,10 +1013,14 @@ mod tests {
     fn mixed_direction_selection_returns_disjoint_visual_spans() {
         let line = make_shaped_line(
             "a \u{5d0}\u{5d1} b",
-            &[(0, 0.), (1, 10.), (4, 20.), (2, 30.), (6, 40.), (7, 50.)], 60., &[],
+            &[(0, 0.), (1, 10.), (4, 20.), (2, 30.), (6, 40.), (7, 50.)],
+            60.,
+            &[],
         );
-        assert_eq!(line.bidi_x_ranges_for_range(0..4),
-            Some(vec![px(0.)..px(20.), px(30.)..px(40.)]));
+        assert_eq!(
+            line.bidi_x_ranges_for_range(0..4),
+            Some(vec![px(0.)..px(20.), px(30.)..px(40.)])
+        );
     }
 
     #[gpui::test]
