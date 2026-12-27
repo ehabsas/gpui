@@ -1257,6 +1257,15 @@ mod tests {
     }
 
     #[test]
+    fn rtl_cluster_anchor_ignores_combining_mark_overhang() {
+        // The second glyph belongs to the same grapheme but overhangs to the
+        // left. The cluster anchor must remain the layout's base-glyph caret.
+        let line = make_shaped_line("אְב", &[(4, 0.), (0, 10.), (0, 8.)], 20., &[]);
+        assert_eq!(line.right_to_left_cluster_for_index(0), Some((0..4, px(10.)..px(20.))));
+        assert_eq!(line.caret_x_for_index(0), px(20.));
+    }
+
+    #[test]
     fn rtl_caret_geometry_keeps_combining_marks_in_one_grapheme() {
         let line = make_shaped_line("אְב", &[(0, 10.), (4, 0.)], 20., &[]);
 
@@ -1271,38 +1280,34 @@ mod tests {
 
     #[test]
     fn rtl_zero_advance_clusters_do_not_overlap_the_next_cluster() {
-        // The first RTL cluster has zero advance at x=20. The following
-        // clusters occupy 20..30 and 10..20 respectively.
+        // Shaping order is visual: index 4, then 2, then 0. Of the two
+        // clusters at x=20, index 2 is zero-advance and index 0 owns 20..30.
         let line = make_shaped_line("אבג", &[(4, 10.), (2, 20.), (0, 20.)], 30., &[]);
 
         assert_eq!(
             line.right_to_left_cluster_for_index(0),
-            Some((0..2, px(20.)..px(20.)))
+            Some((0..2, px(20.)..px(30.)))
         );
         assert_eq!(
             line.right_to_left_cluster_for_index(2),
-            Some((2..4, px(20.)..px(30.)))
+            Some((2..4, px(20.)..px(20.)))
         );
         assert_eq!(
             line.right_to_left_cluster_for_index(4),
             Some((4..6, px(10.)..px(20.)))
         );
-        assert_eq!(line.caret_x_for_index(0), px(20.));
-        assert_eq!(line.caret_x_for_index(2), px(30.));
+        assert_eq!(line.caret_x_for_index(0), px(30.));
+        assert_eq!(line.caret_x_for_index(2), px(20.));
         assert_eq!(line.caret_x_for_index(4), px(20.));
         assert_eq!(line.caret_x_for_index(6), px(10.));
-        assert_eq!(line.closest_caret_index_for_x(px(15.)), 4);
-        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![]));
-        assert_eq!(
-            line.bidi_x_ranges_for_range(2..4),
-            Some(vec![px(20.)..px(30.)])
-        );
+        assert_eq!(line.closest_caret_index_for_x(px(19.)), 4);
+        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![px(20.)..px(30.)]));
+        assert_eq!(line.bidi_x_ranges_for_range(2..4), Some(vec![]));
         assert_eq!(
             line.bidi_x_ranges_for_range(4..6),
             Some(vec![px(10.)..px(20.)])
         );
     }
-
     #[test]
     fn arabic_with_diacritics_and_latin_digits_has_logical_caret_geometry() {
         let line = make_shaped_line(
