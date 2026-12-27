@@ -145,7 +145,10 @@ jobs:
       - *cache_stats
 
   macos_clippy:
-    if: inputs.macos
+    # Serialize macOS work to reduce simultaneous hosted ARM64 runner requests.
+    # Still run Clippy when the test job fails, but not when the workflow is cancelled.
+    needs: macos_tests
+    if: ${{ inputs.macos && !cancelled() }}
     name: Clippy (macOS)
     runs-on: macos-15
     timeout-minutes: 60
