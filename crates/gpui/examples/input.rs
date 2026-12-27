@@ -8,7 +8,7 @@ use std::ops::Range;
 use gpui::{
     App, Bounds, ClipboardItem, ClipboardKind, Context, CursorStyle, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, Font, GlobalElementId,
-    Hsla, KeyBinding, Keystroke, LayoutId, LineLayout, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Hsla, KeyBinding, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
     UTF16Selection, UnderlineStyle, Window, WindowBounds, WindowOptions, actions, black, div, fill,
     hsla, opaque_grey, point, prelude::*, px, relative, rgb, rgba, size, white, yellow,
@@ -215,7 +215,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.shaped.closest_index_for_x(position.x - bounds.left())
+        line.shaped.closest_caret_index_for_x(position.x - bounds.left())
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -470,11 +470,11 @@ impl EntityInputHandler for TextInput {
         let InputLine { shaped, font } = self.last_layout.as_ref()?;
         // An IME can request bounds after changing the text, before the next paint.
         let refreshed_layout;
-        let layout: &LineLayout = if shaped.text == self.content {
+        let layout: &ShapedLine = if shaped.text == self.content {
             shaped
         } else {
             let runs = self.text_runs(self.content.len(), font.clone(), black());
-            refreshed_layout = window.text_system().layout_line(
+            refreshed_layout = window.text_system().shape_line(
                 self.content.clone(),
                 shaped.font_size,
                 &runs,
@@ -483,15 +483,13 @@ impl EntityInputHandler for TextInput {
             &refreshed_layout
         };
         let range = self.range_from_utf16(&range_utf16);
+        // Mixed-direction ranges can be disjoint; report the box around them.
+        let spans = selection_spans(layout, range);
+        let start = spans.iter().map(|span| span.start).reduce(Pixels::min)?;
+        let end = spans.iter().map(|span| span.end).reduce(Pixels::max)?;
         Some(Bounds::from_corners(
-            point(
-                bounds.left() + layout.x_for_index(range.start),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + layout.x_for_index(range.end),
-                bounds.bottom(),
-            ),
+            point(bounds.left() + start, bounds.top()),
+            point(bounds.left() + end, bounds.bottom()),
         ))
     }
 
@@ -519,9 +517,22 @@ impl EntityInputHandler for TextInput {
         if last_layout.text != self.content {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let utf8_index = last_layout.closest_caret_index_for_x(line_point.x);
         Some(self.offset_to_utf16(utf8_index))
     }
+}
+
+/// The visual x spans covering a byte range, in either text direction.
+fn selection_spans(line: &ShapedLine, range: Range<usize>) -> Vec<Range<Pixels>> {
+    if !range.is_empty()
+        && let Some(spans) = line.bidi_x_ranges_for_range(range.clone())
+        && !spans.is_empty()
+    {
+        return spans;
+    }
+    let start = line.caret_x_for_index(range.start);
+    let end = line.caret_x_for_index(range.end);
+    vec![start.min(end)..start.max(end)]
 }
 
 struct TextElement {
@@ -531,7 +542,7 @@ struct TextElement {
 struct PrepaintState {
     line: Option<InputLine>,
     cursor: Option<PaintQuad>,
-    selection: Option<PaintQuad>,
+    selection: Vec<PaintQuad>,
 }
 
 impl Element for TextElement {
@@ -587,10 +598,10 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
-        let cursor_pos = line.x_for_index(cursor);
+        let cursor_pos = line.caret_x_for_index(cursor);
         let (selection, cursor) = if selected_range.is_empty() {
             (
-                None,
+                Vec::new(),
                 Some(fill(
                     Bounds::new(
                         point(bounds.left() + cursor_pos, bounds.top()),
@@ -600,22 +611,19 @@ impl Element for TextElement {
                 )),
             )
         } else {
-            (
-                Some(fill(
-                    Bounds::from_corners(
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.start),
-                            bounds.top(),
+            let quads = selection_spans(&line, selected_range)
+                .into_iter()
+                .map(|span| {
+                    fill(
+                        Bounds::from_corners(
+                            point(bounds.left() + span.start, bounds.top()),
+                            point(bounds.left() + span.end, bounds.bottom()),
                         ),
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.end),
-                            bounds.bottom(),
-                        ),
-                    ),
-                    rgba(0x3311ff30),
-                )),
-                None,
-            )
+                        rgba(0x3311ff30),
+                    )
+                })
+                .collect();
+            (quads, None)
         };
         PrepaintState {
             line: Some(InputLine { shaped: line, font }),
@@ -640,7 +648,7 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        if let Some(selection) = prepaint.selection.take() {
+        for selection in prepaint.selection.drain(..) {
             window.paint_quad(selection)
         }
         let layout = prepaint.line.take().unwrap();

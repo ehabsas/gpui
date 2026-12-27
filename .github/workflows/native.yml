@@ -197,7 +197,8 @@ jobs:
   macos_check:
     if: inputs.macos && github.event_name != 'pull_request'
     name: Check without test-support (macOS)
-    runs-on: macos-15
+    # Same pool as the `macos` job, so a manual run doesn't wait for ARM64.
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps: &check_steps
       - *checkout

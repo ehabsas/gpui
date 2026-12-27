@@ -149,24 +149,42 @@ impl ShapedLine {
     /// One visual cluster per grapheme, or `None` for lines with no right-to-left text.
     fn bidi_cells(&self) -> Option<Vec<BidiCell>> {
         let clusters = self.bidi_clusters()?;
+        let levels = line_bidi_levels(&self.text);
         let mut cells = Vec::new();
+        let mut hidden_start = None;
         for cluster in clusters {
             let text = self.text.get(cluster.bytes.clone())?;
-            let count = text.graphemes(true).count().max(1) as f32;
-            let advance = (cluster.x.end - cluster.x.start) / count;
-            for (ix, (offset, grapheme)) in text.grapheme_indices(true).enumerate() {
-                let x = if cluster.rtl {
+            let graphemes: Vec<(usize, &str)> = text
+                .grapheme_indices(true)
+                .filter(|(_, grapheme)| !grapheme.chars().all(is_invisible_format))
+                .collect();
+            if graphemes.is_empty() {
+                hidden_start.get_or_insert(cluster.bytes.start);
+                continue;
+            }
+            let rtl = graphemes
+                .first()
+                .and_then(|(offset, _)| levels.get(cluster.bytes.start + offset))
+                .is_some_and(|level| level.is_rtl());
+            let advance = (cluster.x.end - cluster.x.start) / graphemes.len() as f32;
+            for ix in 0..graphemes.len() {
+                let own_start = if ix == 0 { cluster.bytes.start } else { cluster.bytes.start + graphemes[ix].0 };
+                let end = graphemes.get(ix + 1)
+                    .map_or(cluster.bytes.end, |(offset, _)| cluster.bytes.start + offset);
+                let x = if rtl {
                     cluster.x.end - advance * (ix + 1) as f32
                 } else {
                     cluster.x.start + advance * ix as f32
                 };
                 cells.push(BidiCell {
-                    bytes: cluster.bytes.start + offset
-                        ..cluster.bytes.start + offset + grapheme.len(),
+                    bytes: hidden_start.take().unwrap_or(own_start)..end,
                     x: x..x + advance,
-                    rtl: cluster.rtl,
+                    rtl,
                 });
             }
+        }
+        if hidden_start.is_some() && let Some(last) = cells.last_mut() {
+            last.bytes.end = self.len();
         }
         Some(cells)
     }
@@ -230,6 +248,17 @@ impl ShapedLine {
                 rtl: levels.get(start).is_some_and(|level| level.is_rtl()),
             });
         }
+        if let Some(first) = visual.iter_mut().min_by_key(|cluster| cluster.bytes.start) {
+            first.bytes.start = 0;
+        }
+        for cluster in &mut visual {
+            if let Some((offset, _)) = self.text[cluster.bytes.clone()]
+                .grapheme_indices(true)
+                .find(|(_, grapheme)| !grapheme.chars().all(is_invisible_format))
+            {
+                cluster.rtl = levels.get(cluster.bytes.start + offset).is_some_and(|level| level.is_rtl());
+            }
+        }
         Some(visual)
     }
 
@@ -238,27 +267,15 @@ impl ShapedLine {
     /// Returns no spans when the line contains no right-to-left text.
     pub fn bidi_x_ranges_for_range(&self, range: Range<usize>) -> Option<Vec<Range<Pixels>>> {
         let clusters = self.bidi_clusters()?;
-        let mut spans = Vec::new();
-        for cluster in clusters {
-            let selected = range.start.max(cluster.bytes.start)..range.end.min(cluster.bytes.end);
-            if selected.start >= selected.end || cluster.x.start == cluster.x.end {
-                continue;
-            }
-            let grapheme_count = |bytes: Range<usize>| {
-                self.text
-                    .get(bytes)
-                    .map_or(0, |text| text.graphemes(true).count()) as f32
-            };
-            let total = grapheme_count(cluster.bytes.clone()).max(1.);
-            let from = grapheme_count(cluster.bytes.start..selected.start) / total;
-            let to = grapheme_count(cluster.bytes.start..selected.end) / total;
-            let width = cluster.x.end - cluster.x.start;
-            spans.push(if cluster.rtl {
-                cluster.x.end - width * to..cluster.x.end - width * from
-            } else {
-                cluster.x.start + width * from..cluster.x.start + width * to
-            });
-        }
+        let mut spans: Vec<Range<Pixels>> = self
+            .bidi_cells()?
+            .into_iter()
+            .filter(|cell| range.start < range.end
+                && cell.bytes.start < range.end
+                && range.start < cell.bytes.end
+                && cell.x.start < cell.x.end)
+            .map(|cell| cell.x)
+            .collect();
 
         spans.sort_by(|a, b| {
             a.start
@@ -982,6 +999,19 @@ impl DecorationCursor {
     }
 }
 
+/// Characters that do not produce visible glyphs or occupy layout space.
+fn is_invisible_format(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
+}
+
 /// The bidi embedding level of each byte, with trailing whitespace resolved
 /// according to the paragraph direction used by the line shaper.
 fn line_bidi_levels(text: &str) -> Vec<Level> {
@@ -1538,6 +1568,14 @@ mod tests {
             line.bidi_x_ranges_for_range(4..6),
             Some(vec![px(10.)..px(20.)])
         );
+    }
+
+    #[test]
+    fn leading_direction_mark_uses_the_first_visible_cluster_direction() {
+        let line = make_shaped_line("\u{200f}אב", &[(5, 0.), (3, 10.)], 20., &[]);
+        let cluster = line.right_to_left_cluster_for_index(0);
+        assert!(cluster.is_some_and(|(bytes, _)| bytes == (0..5)));
+        assert!(line.bidi_x_ranges_for_range(0..3).is_some_and(|spans| !spans.is_empty()));
     }
 
     #[test]
