@@ -148,6 +148,7 @@ impl ShapedLine {
 
     /// One visual cluster per grapheme, or `None` for lines with no right-to-left text.
     fn bidi_cells(&self) -> Option<Vec<BidiCell>> {
+        let clusters = self.bidi_clusters()?;
         let levels = line_bidi_levels(&self.text);
         let mut cells = Vec::new();
         let mut hidden_start = None;
@@ -276,7 +277,6 @@ impl ShapedLine {
     /// A mixed-direction selection may consist of multiple disjoint spans.
     /// Returns no spans when the line contains no right-to-left text.
     pub fn bidi_x_ranges_for_range(&self, range: Range<usize>) -> Option<Vec<Range<Pixels>>> {
-        let clusters = self.bidi_clusters()?;
         let mut spans: Vec<Range<Pixels>> = self
             .bidi_cells()?
             .into_iter()
