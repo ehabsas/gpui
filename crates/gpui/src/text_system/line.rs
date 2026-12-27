@@ -845,7 +845,7 @@ impl WrappedLine {
     }
 
     /// Returns bidi selection spans as (visual row, x range) pairs.
-    /// Each x range is local to its visual row.
+    /// Each x range is relative to the alignment container and paired with its visual row.
     pub fn bidi_x_ranges_for_range(
         &self,
         range: Range<usize>,
@@ -1364,6 +1364,7 @@ mod tests {
             Some(vec![(0, px(0.)..px(20.))])
         );
     }
+
     #[test]
     fn decoration_cursor_supports_visual_glyph_order() {
         let first = Hsla::white();
@@ -1522,6 +1523,7 @@ mod tests {
             Some(vec![px(10.)..px(20.)])
         );
     }
+
     #[test]
     fn arabic_with_diacritics_and_latin_digits_has_logical_caret_geometry() {
         let line = make_shaped_line(
@@ -1656,6 +1658,7 @@ mod tests {
             }
         });
     }
+
     #[gpui::test]
     fn test_underline_handler_matches_default_paint(cx: &mut TestAppContext) {
         test_underline_handler_at_scales(cx, |window, cx| {
