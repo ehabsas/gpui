@@ -1321,34 +1321,34 @@ mod tests {
     #[test]
     fn arabic_with_diacritics_and_latin_digits_has_logical_caret_geometry() {
         let line = make_shaped_line(
-            "مرحبا 123",
+            "مَرْحَبًا 123",
             &[
                 (0, 80.),
-                (2, 70.),
-                (4, 60.),
-                (6, 50.),
-                (8, 40.),
-                (10, 30.),
-                (12, 0.),
-                (13, 10.),
-                (14, 20.),
+                (4, 70.),
+                (8, 60.),
+                (12, 50.),
+                (16, 40.),
+                (18, 30.),
+                (19, 0.),
+                (20, 10.),
+                (21, 20.),
             ],
             90.,
             &[],
         );
 
         assert_eq!(line.caret_x_for_index(0), px(90.));
-        assert_eq!(line.caret_x_for_index(10), px(40.));
-        assert_eq!(line.caret_x_for_index(12), px(0.));
-        assert_eq!(line.caret_x_for_index(13), px(10.));
-        assert_eq!(line.caret_x_for_index(14), px(20.));
-        assert_eq!(line.caret_x_for_index(15), px(30.));
+        assert_eq!(line.caret_x_for_index(18), px(40.));
+        assert_eq!(line.caret_x_for_index(19), px(0.));
+        assert_eq!(line.caret_x_for_index(20), px(10.));
+        assert_eq!(line.caret_x_for_index(21), px(20.));
+        assert_eq!(line.caret_x_for_index(22), px(30.));
         assert_eq!(
-            line.bidi_x_ranges_for_range(0..10),
+            line.bidi_x_ranges_for_range(0..18),
             Some(vec![px(40.)..px(90.)])
         );
         assert_eq!(
-            line.bidi_x_ranges_for_range(12..15),
+            line.bidi_x_ranges_for_range(19..22),
             Some(vec![px(0.)..px(30.)])
         );
     }
