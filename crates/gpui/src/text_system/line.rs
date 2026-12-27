@@ -1,6 +1,6 @@
 use crate::{
-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point, ShapedRun,
-    RenderGlyphParams, Result, ShapedGlyph, SharedString, StrikethroughStyle, TextAlign,
+    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point,
+    RenderGlyphParams, Result, ShapedGlyph, ShapedRun, SharedString, StrikethroughStyle, TextAlign,
     UnderlineStyle, Window, WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
@@ -995,8 +995,11 @@ fn paint_line_background(
                         .is_some_and(|(_, current)| Some(*current) != glyph_background)
                     {
                         if let Some((start, color)) = current_background.take() {
-                            let (origin, width) =
-                                background_bounds(point(start, row_y), glyph_x, line.layout.font_size);
+                            let (origin, width) = background_bounds(
+                                point(start, row_y),
+                                glyph_x,
+                                line.layout.font_size,
+                            );
                             window.paint_quad(fill(
                                 Bounds {
                                     origin,
@@ -1080,7 +1083,12 @@ mod tests {
     #[test]
     fn background_lookup_uses_logical_byte_indices() {
         let first = Hsla::white();
-        let second = Hsla { h: 0., s: 0., l: 0., a: 1. };
+        let second = Hsla {
+            h: 0.,
+            s: 0.,
+            l: 0.,
+            a: 1.,
+        };
         let runs = [
             DecorationRun {
                 len: 2,
