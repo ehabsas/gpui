@@ -1,7 +1,8 @@
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point,
     RenderGlyphParams, Result, ShapedGlyph, ShapedRun, SharedString, StrikethroughStyle, TextAlign,
-    UnderlineStyle, Window, WrapAffinity, WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+    UnderlineStyle, Window, WrapAffinity, WrappedLineLayout, black, fill, point, px, size,
+    underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::{SmallVec, smallvec};
@@ -742,63 +743,152 @@ impl WrappedLine {
     }
 
     fn shaped_geometry(&self) -> ShapedLine {
-        ShapedLine { layout: self.layout.unwrapped_layout.clone(), text: self.text.clone(), decoration_runs: SmallVec::new() }
+        ShapedLine {
+            layout: self.layout.unwrapped_layout.clone(),
+            text: self.text.clone(),
+            decoration_runs: SmallVec::new(),
+        }
     }
 
     /// Returns the visual caret position for a UTF-8 byte boundary, accounting for bidi and wrapping.
-    pub fn caret_position_for_index(&self, index: usize, line_height: Pixels, align: TextAlign, available_width: Pixels, affinity: WrapAffinity) -> Option<Point<Pixels>> {
+    pub fn caret_position_for_index(
+        &self,
+        index: usize,
+        line_height: Pixels,
+        align: TextAlign,
+        available_width: Pixels,
+        affinity: WrapAffinity,
+    ) -> Option<Point<Pixels>> {
         let placed = self.layout.placed(line_height, align, available_width);
         let position = placed.position_for_index(index, affinity)?;
         let shaped = self.shaped_geometry();
-        let Some(cells) = shaped.bidi_cells() else { return Some(position); };
+        let Some(cells) = shaped.bidi_cells() else {
+            return Some(position);
+        };
         let row = placed.rows().find(|row| row.origin.y == position.y)?;
-        let row_glyph_indices: Vec<_> = row.row.runs().flat_map(|(_, glyphs)| glyphs.iter().map(|glyph| glyph.index)).collect();
-        let row_cells: Vec<_> = cells.iter().filter(|cell| row_glyph_indices.contains(&cell.bytes.start)).collect();
-        let x = row_cells.iter().find_map(|cell| {
-            if index == cell.bytes.start { Some(cell.leading_x()) }
-            else if index == cell.bytes.end { Some(cell.trailing_x()) }
-            else { None }
-        }).or_else(|| match affinity {
-            WrapAffinity::Upstream => Some(row.end_x() - row.origin.x + row.row.start_x()),
-            WrapAffinity::Downstream => row_cells.first().map(|cell| cell.leading_x()),
-        }).unwrap_or(position.x - row.origin.x + row.row.start_x());
+        let row_glyph_indices: Vec<_> = row
+            .row
+            .runs()
+            .flat_map(|(_, glyphs)| glyphs.iter().map(|glyph| glyph.index))
+            .collect();
+        let row_cells: Vec<_> = cells
+            .iter()
+            .filter(|cell| row_glyph_indices.contains(&cell.bytes.start))
+            .collect();
+        let x = row_cells
+            .iter()
+            .find_map(|cell| {
+                if index == cell.bytes.start {
+                    Some(cell.leading_x())
+                } else if index == cell.bytes.end {
+                    Some(cell.trailing_x())
+                } else {
+                    None
+                }
+            })
+            .or_else(|| match affinity {
+                WrapAffinity::Upstream => Some(row.end_x() - row.origin.x + row.row.start_x()),
+                WrapAffinity::Downstream => row_cells.first().map(|cell| cell.leading_x()),
+            })
+            .unwrap_or(position.x - row.origin.x + row.row.start_x());
         Some(point(row.origin.x + (x - row.row.start_x()), position.y))
     }
 
     /// Returns the closest logical caret stop to a point in this wrapped line.
     /// The point is relative to the wrapped line's alignment container.
-    pub fn closest_caret_index_for_position(&self, position: Point<Pixels>, line_height: Pixels, align: TextAlign, available_width: Pixels) -> Option<usize> {
+    pub fn closest_caret_index_for_position(
+        &self,
+        position: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        available_width: Pixels,
+    ) -> Option<usize> {
         let placed = self.layout.placed(line_height, align, available_width);
         let rows: Vec<_> = placed.rows().collect();
-        let row = rows.iter().min_by(|a, b| (position.y - a.origin.y).abs().partial_cmp(&(position.y - b.origin.y).abs()).unwrap_or(std::cmp::Ordering::Equal))?;
+        let row = rows.iter().min_by(|a, b| {
+            (position.y - a.origin.y)
+                .abs()
+                .partial_cmp(&(position.y - b.origin.y).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })?;
         let shaped = self.shaped_geometry();
-        let Some(cells) = shaped.bidi_cells() else { return Some(placed.closest_index_for_position(position).unwrap_or_else(|index| index)); };
-        let row_glyph_indices: Vec<_> = row.row.runs().flat_map(|(_, glyphs)| glyphs.iter().map(|glyph| glyph.index)).collect();
+        let Some(cells) = shaped.bidi_cells() else {
+            return Some(
+                placed
+                    .closest_index_for_position(position)
+                    .unwrap_or_else(|index| index),
+            );
+        };
+        let row_glyph_indices: Vec<_> = row
+            .row
+            .runs()
+            .flat_map(|(_, glyphs)| glyphs.iter().map(|glyph| glyph.index))
+            .collect();
         let local_x = position.x - row.origin.x + row.row.start_x();
-        cells.iter().filter(|cell| row_glyph_indices.contains(&cell.bytes.start))
-            .flat_map(|cell| [(cell.bytes.start, cell.leading_x()), (cell.bytes.end, cell.trailing_x())])
-            .min_by(|a,b| (a.1-local_x).abs().partial_cmp(&(b.1-local_x).abs()).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(index, _)| index).or(Some(0))
+        cells
+            .iter()
+            .filter(|cell| row_glyph_indices.contains(&cell.bytes.start))
+            .flat_map(|cell| {
+                [
+                    (cell.bytes.start, cell.leading_x()),
+                    (cell.bytes.end, cell.trailing_x()),
+                ]
+            })
+            .min_by(|a, b| {
+                (a.1 - local_x)
+                    .abs()
+                    .partial_cmp(&(b.1 - local_x).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|(index, _)| index)
+            .or(Some(0))
     }
 
     /// Returns bidi selection spans as (visual row, x range) pairs.
     /// Each x range is local to its visual row.
-    pub fn bidi_x_ranges_for_range(&self, range: Range<usize>, line_height: Pixels, align: TextAlign, available_width: Pixels) -> Option<Vec<(usize, Range<Pixels>)>> {
+    pub fn bidi_x_ranges_for_range(
+        &self,
+        range: Range<usize>,
+        line_height: Pixels,
+        align: TextAlign,
+        available_width: Pixels,
+    ) -> Option<Vec<(usize, Range<Pixels>)>> {
         let shaped = self.shaped_geometry();
         let cells = shaped.bidi_cells()?;
         let placed = self.layout.placed(line_height, align, available_width);
         let mut result = Vec::new();
         for (row_index, row) in placed.rows().enumerate() {
-            let row_glyph_indices: Vec<_> = row.row.runs().flat_map(|(_, glyphs)| glyphs.iter().map(|glyph| glyph.index)).collect();
-            let mut spans: Vec<Range<Pixels>> = cells.iter()
-                .filter(|cell| row_glyph_indices.contains(&cell.bytes.start) && range.start < cell.bytes.end && range.end > cell.bytes.start)
-                .map(|cell| row.origin.x + (cell.x.start - row.row.start_x())..row.origin.x + (cell.x.end - row.row.start_x())).collect();
-            spans.sort_by(|a,b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+            let row_glyph_indices: Vec<_> = row
+                .row
+                .runs()
+                .flat_map(|(_, glyphs)| glyphs.iter().map(|glyph| glyph.index))
+                .collect();
+            let mut spans: Vec<Range<Pixels>> = cells
+                .iter()
+                .filter(|cell| {
+                    row_glyph_indices.contains(&cell.bytes.start)
+                        && range.start < cell.bytes.end
+                        && range.end > cell.bytes.start
+                })
+                .map(|cell| {
+                    row.origin.x + (cell.x.start - row.row.start_x())
+                        ..row.origin.x + (cell.x.end - row.row.start_x())
+                })
+                .collect();
+            spans.sort_by(|a, b| {
+                a.start
+                    .partial_cmp(&b.start)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             let mut merged: Vec<Range<Pixels>> = Vec::new();
-            for span in spans { match merged.last_mut() {
-                Some(last) if span.start <= last.end + px(0.5) => last.end = last.end.max(span.end),
-                _ => merged.push(span),
-            }}
+            for span in spans {
+                match merged.last_mut() {
+                    Some(last) if span.start <= last.end + px(0.5) => {
+                        last.end = last.end.max(span.end);
+                    }
+                    _ => merged.push(span),
+                }
+            }
             result.extend(merged.into_iter().map(|span| (row_index, span)));
         }
         Some(result)
@@ -1218,28 +1308,61 @@ mod tests {
         let wrapped = WrappedLine {
             layout: Arc::new(WrappedLineLayout {
                 unwrapped_layout: shaped.layout.clone(),
-                wrap_boundaries: SmallVec::from_buf([WrapBoundary { run_ix: 0, glyph_ix: 2 }]),
+                wrap_boundaries: SmallVec::from_buf([WrapBoundary {
+                    run_ix: 0,
+                    glyph_ix: 2,
+                }]),
                 wrap_width: Some(px(20.)),
             }),
-            text: shaped.text.clone(), decoration_runs: Vec::new(),
+            text: shaped.text.clone(),
+            decoration_runs: Vec::new(),
         };
-        let upstream = wrapped.caret_position_for_index(0, px(20.), TextAlign::Left, px(20.), WrapAffinity::Upstream).unwrap();
-        let downstream = wrapped.caret_position_for_index(0, px(20.), TextAlign::Left, px(20.), WrapAffinity::Downstream).unwrap();
+        let upstream = wrapped
+            .caret_position_for_index(
+                0, px(20.), TextAlign::Left, px(20.), WrapAffinity::Upstream,
+            )
+            .unwrap();
+        let downstream = wrapped
+            .caret_position_for_index(
+                0, px(20.), TextAlign::Left, px(20.), WrapAffinity::Downstream,
+            )
+            .unwrap();
         assert_eq!(upstream, point(px(20.), px(0.)));
         assert_eq!(downstream, point(px(10.), px(20.)));
 
         let centered_upstream = wrapped
-            .caret_position_for_index(0, px(20.), TextAlign::Center, px(40.), WrapAffinity::Upstream)
+            .caret_position_for_index(
+                0, px(20.), TextAlign::Center, px(40.), WrapAffinity::Upstream,
+            )
             .unwrap();
         let centered_downstream = wrapped
-            .caret_position_for_index(0, px(20.), TextAlign::Center, px(40.), WrapAffinity::Downstream)
+            .caret_position_for_index(
+                0, px(20.), TextAlign::Center, px(40.), WrapAffinity::Downstream,
+            )
             .unwrap();
         assert_eq!(centered_upstream, point(px(30.), px(0.)));
         assert_eq!(centered_downstream, point(px(25.), px(20.)));
-        assert_eq!(wrapped.closest_caret_index_for_position(point(px(9.), px(25.)), px(20.), TextAlign::Left, px(20.)), Some(0));
-        assert_eq!(wrapped.closest_caret_index_for_position(point(px(1.), px(25.)), px(20.), TextAlign::Left, px(20.)), Some(2));
-        assert_eq!(wrapped.bidi_x_ranges_for_range(0..2, px(20.), TextAlign::Left, px(20.)), Some(vec![(1, px(0.)..px(10.))]));
-        assert_eq!(wrapped.bidi_x_ranges_for_range(2..6, px(20.), TextAlign::Left, px(20.)), Some(vec![(0, px(0.)..px(20.))]));
+
+        assert_eq!(
+            wrapped.closest_caret_index_for_position(
+                point(px(9.), px(25.)), px(20.), TextAlign::Left, px(20.),
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            wrapped.closest_caret_index_for_position(
+                point(px(1.), px(25.)), px(20.), TextAlign::Left, px(20.),
+            ),
+            Some(2)
+        );
+        assert_eq!(
+            wrapped.bidi_x_ranges_for_range(0..2, px(20.), TextAlign::Left, px(20.)),
+            Some(vec![(1, px(0.)..px(10.))])
+        );
+        assert_eq!(
+            wrapped.bidi_x_ranges_for_range(2..6, px(20.), TextAlign::Left, px(20.)),
+            Some(vec![(0, px(0.)..px(20.))])
+        );
     }
     #[test]
     fn decoration_cursor_supports_visual_glyph_order() {
