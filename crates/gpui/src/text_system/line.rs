@@ -1,11 +1,13 @@
 use crate::{
-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point,
+    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point, ShapedGlyph,
     RenderGlyphParams, Result, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window,
     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
 use std::{ops::Range, sync::Arc};
+use unicode_bidi::{BidiInfo, Level};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Pre-computed glyph data for efficient painting without per-glyph cache lookups.
 ///
@@ -96,6 +98,106 @@ impl ShapedLine {
             len,
         });
         self
+    }
+
+    /// Returns the caret's visual x coordinate for a UTF-8 byte boundary.
+    ///
+    /// In right-to-left runs, logical byte order is opposite visual order. A
+    /// ligature spanning multiple graphemes is divided evenly between them.
+    pub fn caret_x_for_index(&self, index: usize) -> Pixels {
+        if let Some((cluster, x_range)) = self.right_to_left_cluster_for_index(index)
+            && let Some(cluster_text) = self.text.get(cluster.clone())
+            && let Some(before) = self.text.get(cluster.start..index)
+        {
+            let before_count = before.graphemes(true).count() as f32;
+            let total_count = cluster_text.graphemes(true).count().max(1) as f32;
+            return x_range.end - (x_range.end - x_range.start) * before_count / total_count;
+        }
+
+        if index == self.len()
+            && let Some((last_index, _)) = self.text.grapheme_indices(true).next_back()
+            && let Some((_, x_range)) = self.right_to_left_cluster_for_index(last_index)
+        {
+            return x_range.start;
+        }
+
+        self.x_for_index(index)
+    }
+
+    /// Returns visual x spans for a logical byte range in bidirectional text.
+    /// A mixed-direction selection may consist of multiple disjoint spans.
+    /// Returns no spans when the line contains no right-to-left text.
+    pub fn bidi_x_ranges_for_range(&self, range: Range<usize>) -> Option<Vec<Range<Pixels>>> {
+        if self.len() != self.text.len() || self.text.is_ascii() {
+            return None;
+        }
+        let levels = line_bidi_levels(&self.text);
+        if !levels.iter().any(|level| level.is_rtl()) {
+            return None;
+        }
+
+        let glyphs = self.grapheme_start_glyphs();
+        let mut starts: Vec<usize> = glyphs.iter().map(|glyph| glyph.index).collect();
+        starts.sort_unstable();
+        starts.dedup();
+
+        let mut spans = Vec::new();
+        for (position, &start) in starts.iter().enumerate() {
+            let end = starts.get(position + 1).copied().unwrap_or(self.len());
+            let selected = range.start.max(start)..range.end.min(end);
+            if selected.start >= selected.end {
+                continue;
+            }
+            let x_start = glyphs.iter().filter(|glyph| glyph.index == start)
+                .map(|glyph| glyph.position.x).reduce(Pixels::min)?;
+            let x_end = glyphs.iter().filter(|glyph| glyph.index != start && glyph.position.x > x_start)
+                .map(|glyph| glyph.position.x).reduce(Pixels::min).unwrap_or(self.width);
+            let grapheme_count = |bytes: Range<usize>| {
+                self.text.get(bytes).map_or(0, |text| text.graphemes(true).count()) as f32
+            };
+            let total = grapheme_count(start..end).max(1.);
+            let from = grapheme_count(start..selected.start) / total;
+            let to = grapheme_count(start..selected.end) / total;
+            let width = x_end - x_start;
+            spans.push(if levels.get(start).is_some_and(|level| level.is_rtl()) {
+                x_end - width * to..x_end - width * from
+            } else {
+                x_start + width * from..x_start + width * to
+            });
+        }
+
+        spans.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+        let mut merged: Vec<Range<Pixels>> = Vec::new();
+        for span in spans {
+            match merged.last_mut() {
+                Some(last) if span.start <= last.end + px(0.5) => last.end = last.end.max(span.end),
+                _ => merged.push(span),
+            }
+        }
+        Some(merged)
+    }
+
+    fn right_to_left_cluster_for_index(&self, index: usize) -> Option<(Range<usize>, Range<Pixels>)> {
+        let levels = line_bidi_levels(&self.text);
+        if !levels.get(index).is_some_and(|level| level.is_rtl()) {
+            return None;
+        }
+        let glyphs = self.grapheme_start_glyphs();
+        let cluster_start = glyphs.iter().map(|glyph| glyph.index)
+            .filter(|&glyph_index| glyph_index <= index).max()?;
+        let cluster_end = glyphs.iter().map(|glyph| glyph.index)
+            .filter(|&glyph_index| glyph_index > cluster_start).min().unwrap_or(self.len());
+        let x_start = glyphs.iter().filter(|glyph| glyph.index == cluster_start)
+            .map(|glyph| glyph.position.x).reduce(Pixels::min)?;
+        let x_end = glyphs.iter().filter(|glyph| glyph.index != cluster_start && glyph.position.x > x_start)
+            .map(|glyph| glyph.position.x).reduce(Pixels::min).unwrap_or(self.width);
+        Some((cluster_start..cluster_end, x_start..x_end))
+    }
+
+    fn grapheme_start_glyphs(&self) -> Vec<&ShapedGlyph> {
+        let starts: Vec<usize> = self.text.grapheme_indices(true).map(|(start, _)| start).collect();
+        self.layout.runs.iter().flat_map(|run| run.glyphs.iter())
+            .filter(|glyph| starts.binary_search(&glyph.index).is_ok()).collect()
     }
 
     /// Paint the line of text to the window.
@@ -529,6 +631,21 @@ impl DecorationCursor {
     }
 }
 
+/// The bidi embedding level of each byte, with trailing whitespace resolved
+/// according to the paragraph direction used by the line shaper.
+fn line_bidi_levels(text: &str) -> Vec<Level> {
+    let bidi = BidiInfo::new(text, None);
+    let mut levels = bidi.levels.clone();
+    for paragraph in &bidi.paragraphs {
+        let range = paragraph.range.clone();
+        let reordered = bidi.reordered_levels(paragraph, range.clone());
+        if let (Some(target), Some(source)) = (levels.get_mut(range.clone()), reordered.get(range)) {
+            target.copy_from_slice(source);
+        }
+    }
+    levels
+}
+
 fn paint_line(
     line: PlacedLine<'_>,
     decoration_runs: &[DecorationRun],
@@ -825,6 +942,31 @@ mod tests {
             text: SharedString::new(text),
             decoration_runs: SmallVec::from(decorations.to_vec()),
         }
+    }
+
+    #[test]
+    fn bidi_selection_ranges_follow_visual_order() {
+        let line = make_shaped_line(
+            "\\u{5d0}\\u{5d1}\\u{5d2}",
+            &[(0, 20.), (2, 10.), (4, 0.)], 30., &[],
+        );
+        assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![px(20.)..px(30.)]));
+        assert_eq!(line.bidi_x_ranges_for_range(2..6), Some(vec![px(0.)..px(20.)]));
+        assert_eq!(line.bidi_x_ranges_for_range(0..6), Some(vec![px(0.)..px(30.)]));
+        assert_eq!(line.caret_x_for_index(0), px(30.));
+        assert_eq!(line.caret_x_for_index(2), px(20.));
+        assert_eq!(line.caret_x_for_index(4), px(10.));
+        assert_eq!(line.caret_x_for_index(6), px(0.));
+    }
+
+    #[test]
+    fn mixed_direction_selection_returns_disjoint_visual_spans() {
+        let line = make_shaped_line(
+            "a \\u{5d0}\\u{5d1} b",
+            &[(0, 0.), (1, 10.), (4, 20.), (2, 30.), (6, 40.), (7, 50.)], 60., &[],
+        );
+        assert_eq!(line.bidi_x_ranges_for_range(0..4),
+            Some(vec![px(0.)..px(20.), px(30.)..px(40.)]));
     }
 
     #[gpui::test]

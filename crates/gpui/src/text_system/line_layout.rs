@@ -673,47 +673,75 @@ impl<'a> PlacedRow<'a> {
         self.origin.x + self.row.width()
     }
 
+    fn visual_glyphs(self) -> SmallVec<[&'a ShapedGlyph; 64]> {
+        self.row.runs().flat_map(|(_, glyphs)| glyphs.iter()).collect()
+    }
+
+    fn is_rtl_glyph(glyphs: &[&ShapedGlyph], index: usize, fallback: bool) -> bool {
+        let glyph = glyphs[index];
+        let previous = glyphs[..index].iter().rev().find(|candidate| candidate.index != glyph.index);
+        let next = glyphs[index + 1..].iter().find(|candidate| candidate.index != glyph.index);
+        previous.is_some_and(|candidate| candidate.index > glyph.index)
+            || next.is_some_and(|candidate| candidate.index < glyph.index)
+            || (previous.is_none() && next.is_none() && fallback)
+    }
+
+    fn boundary_for_glyph(self, glyphs: &[&ShapedGlyph], index: usize, fallback: bool) -> usize {
+        let glyph = glyphs[index];
+        if Self::is_rtl_glyph(glyphs, index, fallback) {
+            glyphs.iter().map(|candidate| candidate.index)
+                .filter(|candidate| *candidate > glyph.index).min()
+                .unwrap_or_else(|| self.row.end_index())
+        } else {
+            glyph.index
+        }
+    }
+
+    fn is_rtl_line(glyphs: &[&ShapedGlyph]) -> bool {
+        glyphs.first().zip(glyphs.last()).is_some_and(|(first, last)| first.index > last.index)
+    }
+
+    fn right_edge_index(self, glyphs: &[&ShapedGlyph], fallback: bool) -> usize {
+        let last = glyphs.len() - 1;
+        if Self::is_rtl_glyph(glyphs, last, fallback) { glyphs[last].index }
+        else { self.row.end_index() }
+    }
+
     #[inline]
     fn index_for_x(self, x: Pixels) -> usize {
-        for (_, glyphs) in self.row.runs().rev() {
-            for glyph in glyphs.iter().rev() {
-                if self.glyph_x(glyph) <= x {
-                    return glyph.index;
-                }
-            }
+        let glyphs = self.visual_glyphs();
+        if glyphs.is_empty() {
+            return self.row.start.map_or(0, |at| self.row.layout.glyph(at).index);
         }
-        self.row
-            .start
-            .map_or(0, |at| self.row.layout.glyph(at).index)
+        let fallback = Self::is_rtl_line(&glyphs);
+        let index = glyphs.iter().rposition(|glyph| self.glyph_x(glyph) <= x);
+        match index {
+            Some(index) => self.boundary_for_glyph(&glyphs, index, fallback),
+            None => self.boundary_for_glyph(&glyphs, 0, fallback),
+        }
     }
 
     #[inline]
     fn closest_index_for_x(self, x: Pixels) -> usize {
-        let mut previous = None;
-        for (_, glyphs) in self.row.runs() {
-            for glyph in glyphs {
-                let next_x = self.glyph_x(glyph);
-                if let Some((index, previous_x)) = previous {
-                    if index == glyph.index {
-                        continue;
-                    }
-                    if next_x >= x {
-                        return if next_x - x < x - previous_x {
-                            glyph.index
-                        } else {
-                            index
-                        };
-                    }
-                }
-                previous = Some((glyph.index, next_x));
+        let glyphs = self.visual_glyphs();
+        if glyphs.is_empty() {
+            return self.row.start.map_or(0, |at| self.row.layout.glyph(at).index);
+        }
+        let fallback = Self::is_rtl_line(&glyphs);
+        let mut previous_x = self.glyph_x(glyphs[0]);
+        let mut previous_index = self.boundary_for_glyph(&glyphs, 0, fallback);
+        if x <= previous_x { return previous_index; }
+        for index in 1..glyphs.len() {
+            let glyph_x = self.glyph_x(glyphs[index]);
+            let boundary = self.boundary_for_glyph(&glyphs, index, fallback);
+            if glyph_x >= x {
+                return if glyph_x - x < x - previous_x { boundary } else { previous_index };
             }
+            previous_x = glyph_x;
+            previous_index = boundary;
         }
-        if let Some((index, previous_x)) = previous
-            && self.end_x() - x >= x - previous_x
-        {
-            return index;
-        }
-        self.row.end_index()
+        if self.end_x() - x < x - previous_x { self.right_edge_index(&glyphs, fallback) }
+        else { previous_index }
     }
 }
 
@@ -1797,6 +1825,30 @@ mod tests {
             }],
             len: 0,
         }
+    }
+
+    #[test]
+    fn rtl_hit_testing_uses_logical_edge_indices() {
+        let mut layout = make_layout(vec![glyph_at(0., 4), glyph_at(10., 2), glyph_at(20., 0)]);
+        layout.width = px(30.);
+        layout.len = 6;
+        assert_eq!(layout.index_for_x(px(0.)), Some(6));
+        assert_eq!(layout.closest_index_for_x(px(0.)), 6);
+        assert_eq!(layout.closest_index_for_x(px(30.)), 0);
+    }
+
+    #[test]
+    fn mixed_direction_hit_testing_uses_local_glyph_order() {
+        let mut layout = make_layout(vec![
+            glyph_at(0., 0), glyph_at(10., 1), glyph_at(20., 4),
+            glyph_at(30., 2), glyph_at(40., 6), glyph_at(50., 7),
+        ]);
+        layout.width = px(60.);
+        layout.len = 8;
+        assert_eq!(layout.index_for_x(px(20.)), Some(6));
+        assert_eq!(layout.index_for_x(px(30.)), Some(4));
+        assert_eq!(layout.closest_index_for_x(px(22.)), 6);
+        assert_eq!(layout.closest_index_for_x(px(28.)), 4);
     }
 
     /// A shaper can place a trailing zero-advance glyph, such as a zero-width space, a few ulps past
