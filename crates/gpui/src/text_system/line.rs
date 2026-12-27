@@ -1314,20 +1314,35 @@ mod tests {
 
     #[test]
     fn rtl_zero_advance_clusters_do_not_overlap_the_next_cluster() {
-        let line = make_shaped_line("אבג", &[(0, 20.), (2, 20.), (4, 0.)], 30., &[]);
+        // The first RTL cluster has zero advance at x=20. The following
+        // clusters occupy 20..30 and 10..20 respectively.
+        let line = make_shaped_line("אבג", &[(0, 20.), (2, 20.), (4, 10.)], 30., &[]);
 
         assert_eq!(
             line.right_to_left_cluster_for_index(0),
             Some((0..2, px(20.)..px(20.)))
         );
+        assert_eq!(
+            line.right_to_left_cluster_for_index(2),
+            Some((2..4, px(20.)..px(30.)))
+        );
+        assert_eq!(
+            line.right_to_left_cluster_for_index(4),
+            Some((4..6, px(10.)..px(20.)))
+        );
         assert_eq!(line.caret_x_for_index(0), px(20.));
         assert_eq!(line.caret_x_for_index(2), px(30.));
         assert_eq!(line.caret_x_for_index(4), px(20.));
         assert_eq!(line.caret_x_for_index(6), px(10.));
+        assert_eq!(line.closest_caret_index_for_x(px(15.)), 4);
         assert_eq!(line.bidi_x_ranges_for_range(0..2), Some(vec![]));
         assert_eq!(
             line.bidi_x_ranges_for_range(2..4),
             Some(vec![px(20.)..px(30.)])
+        );
+        assert_eq!(
+            line.bidi_x_ranges_for_range(4..6),
+            Some(vec![px(10.)..px(20.)])
         );
     }
 
