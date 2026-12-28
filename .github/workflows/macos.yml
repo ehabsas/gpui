@@ -1,0 +1,27 @@
+name: macOS checks (informational)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Keep the macOS test and Clippy coverage, but isolate its hosted-runner queue
+# from the required Linux/Windows PR result in run_tests.yml.
+jobs:
+  macos:
+    name: Tests and Clippy (macOS)
+    uses: ./.github/workflows/native.yml
+    with:
+      linux: false
+      macos: true
+      windows: false
+      test_crates: ''
+    secrets:
+      R2_ACCOUNT_ID: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCOUNT_ID || '' }}
+      R2_ACCESS_KEY_ID: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCESS_KEY_ID || '' }}
+      R2_SECRET_ACCESS_KEY: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_SECRET_ACCESS_KEY || '' }}

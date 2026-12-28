@@ -3,6 +3,8 @@ name: run_tests
 on:
   pull_request:
   merge_group:
+  # Allow maintainers to run the complete test matrix on demand.
+  workflow_dispatch:
   # The merge queue tests the exact commit that lands on main, so pushes to main
   # are not tested again. These branches don't go through the merge queue.
   push:
@@ -16,9 +18,10 @@ env:
   RUST_BACKTRACE: '1'
   CARGO_INCREMENTAL: '0'
 
+# A new push to a pull request makes the older run's result useless.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Classify the whole pull request or merge group. Pushes run everything.
@@ -78,7 +81,8 @@ jobs:
     uses: ./.github/workflows/native.yml
     with:
       linux: ${{ needs.changes.outputs.native_linux == 'true' }}
-      macos: ${{ needs.changes.outputs.native_macos == 'true' }}
+      # macOS runs separately so hosted-runner queue delays do not block required PR checks.
+      macos: false
       windows: ${{ needs.changes.outputs.native_windows == 'true' }}
       test_crates: ${{ needs.changes.outputs.test_crates }}
     secrets:

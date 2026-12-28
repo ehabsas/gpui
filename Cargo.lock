@@ -2222,6 +2222,7 @@ dependencies = [
  "taffy",
  "thiserror 2.0.21",
  "tiny-skia-path",
+ "unicode-bidi",
  "unicode-segmentation",
  "url",
  "usvg",

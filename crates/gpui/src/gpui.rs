@@ -334,10 +334,10 @@ pub use text_system::{
     InvalidFontFeatureTag, LineFragment, LineLayout, LineWrapper, LineWrapperHandle, MissingGlyph,
     MissingGlyphSink, PlacedLine, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
     ShapedGlyph, ShapedGlyphs, ShapedLine, ShapedLineCursor, ShapedRun, StrikethroughStyle,
-    StrikethroughStyleRefinement, TextAlign, TextRun, TextSystem, TruncateFrom, UnderlineStyle,
-    UnderlineStyleRefinement, VisualRow, WindowTextSystem, WrapAffinity, WrapBoundary, WrappedLine,
-    WrappedLineLayout, font, font_name_with_fallbacks, font_name_with_fallbacks_shared,
-    underline_y_offset,
+    StrikethroughStyleRefinement, TextAlign, TextDirection, TextRun, TextSystem, TruncateFrom,
+    UnderlineStyle, UnderlineStyleRefinement, VisualRow, WindowTextSystem, WrapAffinity,
+    WrapBoundary, WrappedLine, WrappedLineLayout, font, font_name_with_fallbacks,
+    font_name_with_fallbacks_shared, natural_text_direction, underline_y_offset,
 };
 pub use transformation::{Easing, TimedTransformation, Transformation, TransformationMatrix};
 pub use util::{FutureExt, Timeout};
