@@ -139,9 +139,7 @@ impl ShapedLine {
                 .find(|&boundary| boundary > index)
                 .unwrap_or(index)
         } else {
-            boundaries
-                .filter(|&boundary| boundary < index)
-                .next_back()
+            boundaries.rfind(|&boundary| boundary < index)
                 .unwrap_or(index)
         }
     }

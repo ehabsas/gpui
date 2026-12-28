@@ -562,7 +562,7 @@ impl Element for EditorText {
         let cursor = if is_focused && cursor_visible && !is_placeholder {
             let (cursor_line, offset_in_line) = cursor_line_and_offset(&content, cursor_offset);
             let cursor_line = cursor_line.min(lines.len().saturating_sub(1));
-            let cursor_x = self
+            let cursor_x = editor
                 .visual_caret_x
                 .unwrap_or_else(|| lines[cursor_line].caret_x_for_index(offset_in_line));
             Some(fill(
