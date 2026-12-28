@@ -1,8 +1,8 @@
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point,
     RenderGlyphParams, Result, ShapedGlyph, ShapedRun, SharedString, StrikethroughStyle, TextAlign,
-    TextDirection, UnderlineStyle, Window, WrapAffinity, WrappedLineLayout, black, fill, point, px, size,
-    underline_y_offset,
+    TextDirection, UnderlineStyle, Window, WrapAffinity, WrappedLineLayout, black, fill, point, px,
+    size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::{SmallVec, smallvec};

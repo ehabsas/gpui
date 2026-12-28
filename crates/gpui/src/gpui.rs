@@ -337,7 +337,8 @@ pub use text_system::{
     StrikethroughStyleRefinement, TextAlign, TextDirection, TextRun, TextSystem, TruncateFrom,
     UnderlineStyle, UnderlineStyleRefinement, VisualRow, WindowTextSystem, WrapAffinity,
     WrapBoundary, WrappedLine, WrappedLineLayout, font, font_name_with_fallbacks,
-    font_name_with_fallbacks_shared, natural_text_direction, underline_y_offset,
+    font_name_with_fallbacks_shared, natural_text_direction, text_direction_at_index,
+    underline_y_offset,
 };
 pub use transformation::{Easing, TimedTransformation, Transformation, TransformationMatrix};
 pub use util::{FutureExt, Timeout};
