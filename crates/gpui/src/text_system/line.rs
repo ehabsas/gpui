@@ -1,7 +1,7 @@
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point,
     RenderGlyphParams, Result, ShapedGlyph, ShapedRun, SharedString, StrikethroughStyle, TextAlign,
-    UnderlineStyle, Window, WrapAffinity, WrappedLineLayout, black, fill, point, px, size,
+    TextDirection, UnderlineStyle, Window, WrapAffinity, WrappedLineLayout, black, fill, point, px, size,
     underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
@@ -918,15 +918,18 @@ impl WrappedLine {
         Some(point(row.origin.x + (x - row.row.start_x()), position.y))
     }
 
-    /// Returns the closest logical caret stop to a point in this wrapped line.
-    /// The point is relative to the wrapped line's alignment container.
-    pub fn closest_caret_index_for_position(
+    /// Returns the closest caret stop and its exact visual position in this wrapped line.
+    ///
+    /// Keeping the returned position alongside the byte index preserves bidi affinity when a
+    /// logical byte boundary has two distinct visual caret positions.
+    /// The input and returned positions are relative to the wrapped line's alignment container.
+    pub fn closest_caret_stop_for_position(
         &self,
         position: Point<Pixels>,
         line_height: Pixels,
         align: TextAlign,
         available_width: Pixels,
-    ) -> Option<usize> {
+    ) -> Option<(usize, Point<Pixels>)> {
         let placed = self.layout.placed(line_height, align, available_width);
         let rows: Vec<_> = placed.rows().collect();
         let row = rows.iter().min_by(|a, b| {
@@ -937,11 +940,14 @@ impl WrappedLine {
         })?;
         let shaped = self.shaped_geometry();
         let Some(cells) = shaped.bidi_cells() else {
-            return Some(
-                placed
-                    .closest_index_for_position(position)
-                    .unwrap_or_else(|index| index),
-            );
+            let index = placed
+                .closest_index_for_position(position)
+                .unwrap_or_else(|index| index);
+            let x = shaped.caret_x_for_index(index);
+            return Some((
+                index,
+                point(row.origin.x + (x - row.row.start_x()), row.origin.y),
+            ));
         };
         let row_glyph_indices: Vec<_> = row
             .row
@@ -949,7 +955,7 @@ impl WrappedLine {
             .flat_map(|(_, glyphs)| glyphs.iter().map(|glyph| glyph.index))
             .collect();
         let local_x = position.x - row.origin.x + row.row.start_x();
-        cells
+        let (index, x) = cells
             .iter()
             .filter(|cell| {
                 row_glyph_indices
@@ -967,9 +973,70 @@ impl WrappedLine {
                     .abs()
                     .partial_cmp(&(b.1 - local_x).abs())
                     .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            })?;
+        Some((
+            index,
+            point(row.origin.x + (x - row.row.start_x()), row.origin.y),
+        ))
+    }
+
+    /// Returns the closest logical caret stop to a point in this wrapped line.
+    /// Use closest_caret_stop_for_position when bidi affinity must be preserved.
+    pub fn closest_caret_index_for_position(
+        &self,
+        position: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        available_width: Pixels,
+    ) -> Option<usize> {
+        self.closest_caret_stop_for_position(position, line_height, align, available_width)
             .map(|(index, _)| index)
-            .or(Some(0))
+    }
+
+    /// Returns the next visual caret stop while preserving its exact position within a wrapped row.
+    ///
+    /// This does not cross soft-wrap boundaries; callers can handle the adjacent row when no
+    /// visual stop remains in the current row.
+    pub fn visual_neighbor_for_position(
+        &self,
+        index: usize,
+        position: Point<Pixels>,
+        toward_right: bool,
+        line_height: Pixels,
+        align: TextAlign,
+        available_width: Pixels,
+    ) -> Option<(usize, Point<Pixels>)> {
+        let placed = self.layout.placed(line_height, align, available_width);
+        let row = placed.rows().min_by(|a, b| {
+            (position.y - a.origin.y)
+                .abs()
+                .partial_cmp(&(position.y - b.origin.y).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })?;
+        let shaped = self.shaped_geometry();
+        let local_x = position.x - row.origin.x + row.row.start_x();
+        let (next_index, next_x) = if shaped.bidi_cells().is_some() {
+            shaped.visual_neighbor_for_caret(index, local_x, toward_right)?
+        } else {
+            let next_index = if toward_right {
+                self.text
+                    .get(index..)?
+                    .grapheme_indices(true)
+                    .next()
+                    .map(|(_, grapheme)| index + grapheme.len())?
+            } else {
+                self.text
+                    .get(..index)?
+                    .grapheme_indices(true)
+                    .next_back()
+                    .map(|(start, _)| start)?
+            };
+            (next_index, shaped.caret_x_for_index(next_index))
+        };
+        Some((
+            next_index,
+            point(row.origin.x + (next_x - row.row.start_x()), row.origin.y),
+        ))
     }
 
     /// Returns bidi selection spans as (visual row, x range) pairs.
@@ -1139,6 +1206,56 @@ fn line_bidi_levels(text: &str) -> Vec<Level> {
         }
     }
     levels
+}
+
+/// Returns the resolved bidi direction at a UTF-8 byte index.
+///
+/// Unlike natural_text_direction, this reports the direction of the run containing the
+/// requested index, so mixed-direction lines can be navigated without treating the whole
+/// paragraph as if it had one direction.
+pub fn text_direction_at_index(text: &str, index: usize) -> TextDirection {
+    let levels = line_bidi_levels(text);
+    let byte_index = if index < text.len() {
+        index
+    } else {
+        text.len().saturating_sub(1)
+    };
+    if levels.get(byte_index).is_some_and(|level| level.is_rtl()) {
+        TextDirection::RightToLeft
+    } else {
+        TextDirection::LeftToRight
+    }
+}
+
+#[cfg(test)]
+mod bidi_direction_at_index_tests {
+    use super::*;
+
+    #[test]
+    fn direction_is_resolved_per_run_in_mixed_text() {
+        let text = "Hello مرحبا World";
+        let arabic_start = text.find("مرحبا").unwrap();
+        let english_start = text.rfind("World").unwrap();
+
+        assert_eq!(text_direction_at_index(text, 0), TextDirection::LeftToRight);
+        assert_eq!(
+            text_direction_at_index(text, arabic_start),
+            TextDirection::RightToLeft
+        );
+        assert_eq!(
+            text_direction_at_index(text, english_start),
+            TextDirection::LeftToRight
+        );
+    }
+
+    #[test]
+    fn direction_at_end_uses_the_previous_character() {
+        assert_eq!(
+            text_direction_at_index("مرحبا", "مرحبا".len()),
+            TextDirection::RightToLeft
+        );
+        assert_eq!(text_direction_at_index("", 0), TextDirection::LeftToRight);
+    }
 }
 
 fn paint_line(
@@ -1515,12 +1632,94 @@ mod tests {
             Some(2)
         );
         assert_eq!(
+            wrapped.closest_caret_stop_for_position(
+                point(px(9.), px(5.)),
+                px(20.),
+                TextAlign::Left,
+                px(20.),
+            ),
+            Some((2, point(px(10.), px(0.))))
+        );
+        assert_eq!(
+            wrapped.visual_neighbor_for_position(
+                4,
+                point(px(0.), px(0.)),
+                true,
+                px(20.),
+                TextAlign::Left,
+                px(20.),
+            ),
+            Some((2, point(px(10.), px(0.))))
+        );
+        assert_eq!(
             wrapped.bidi_x_ranges_for_range(0..2, px(20.), TextAlign::Left, px(20.)),
             Some(vec![(1, px(0.)..px(10.))])
         );
         assert_eq!(
             wrapped.bidi_x_ranges_for_range(2..6, px(20.), TextAlign::Left, px(20.)),
             Some(vec![(0, px(0.)..px(20.))])
+        );
+    }
+
+    #[test]
+    fn wrapped_ltr_hit_testing_preserves_soft_wrap_affinity() {
+        let shaped = make_shaped_line("abcd", &[(0, 0.), (1, 10.), (2, 20.), (3, 30.)], 40., &[]);
+        let wrapped = WrappedLine {
+            layout: Arc::new(WrappedLineLayout {
+                unwrapped_layout: shaped.layout.clone(),
+                wrap_boundaries: SmallVec::from_buf([WrapBoundary {
+                    run_ix: 0,
+                    glyph_ix: 2,
+                }]),
+                wrap_width: Some(px(20.)),
+            }),
+            text: shaped.text,
+            decoration_runs: Vec::new(),
+        };
+
+        assert_eq!(
+            wrapped.closest_caret_stop_for_position(
+                point(px(19.), px(0.)),
+                px(20.),
+                TextAlign::Left,
+                px(20.),
+            ),
+            Some((2, point(px(20.), px(0.))))
+        );
+        assert_eq!(
+            wrapped.closest_caret_stop_for_position(
+                point(px(1.), px(20.)),
+                px(20.),
+                TextAlign::Left,
+                px(20.),
+            ),
+            Some((2, point(px(0.), px(20.))))
+        );
+    }
+
+    #[test]
+    fn wrapped_ltr_visual_navigation_uses_grapheme_stops() {
+        let shaped = make_shaped_line("abc", &[(0, 0.), (1, 10.), (2, 20.)], 30., &[]);
+        let wrapped = WrappedLine {
+            layout: Arc::new(WrappedLineLayout {
+                unwrapped_layout: shaped.layout.clone(),
+                wrap_boundaries: SmallVec::new(),
+                wrap_width: None,
+            }),
+            text: shaped.text,
+            decoration_runs: Vec::new(),
+        };
+
+        assert_eq!(
+            wrapped.visual_neighbor_for_position(
+                0,
+                point(px(0.), px(0.)),
+                true,
+                px(20.),
+                TextAlign::Left,
+                px(30.),
+            ),
+            Some((1, point(px(10.), px(0.))))
         );
     }
 
