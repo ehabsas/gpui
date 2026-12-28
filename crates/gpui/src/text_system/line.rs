@@ -132,14 +132,15 @@ impl ShapedLine {
         if self.bidi_cells().is_some() {
             return index;
         }
-        let boundaries = self.text.grapheme_indices(true).map(|(start, _)| start);
+        let mut boundaries = self.text.grapheme_indices(true).map(|(start, _)| start);
         if toward_right {
             boundaries
                 .chain(std::iter::once(self.text.len()))
                 .find(|&boundary| boundary > index)
                 .unwrap_or(index)
         } else {
-            boundaries.rfind(|&boundary| boundary < index)
+            boundaries
+                .rfind(|&boundary| boundary < index)
                 .unwrap_or(index)
         }
     }
