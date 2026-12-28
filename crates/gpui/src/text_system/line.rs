@@ -141,7 +141,7 @@ impl ShapedLine {
         } else {
             boundaries
                 .filter(|&boundary| boundary < index)
-                .last()
+                .next_back()
                 .unwrap_or(index)
         }
     }

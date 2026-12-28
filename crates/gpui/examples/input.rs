@@ -1003,6 +1003,7 @@ fn run_example() {
                     marked_range: None,
                     last_layout: None,
                     last_bounds: None,
+                    visual_caret_x: None,
                     is_selecting: false,
                 });
                 cx.new(|cx| InputExample {
