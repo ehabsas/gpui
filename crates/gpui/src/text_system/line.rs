@@ -1638,18 +1638,18 @@ mod tests {
                 TextAlign::Left,
                 px(20.),
             ),
-            Some((2, point(px(10.), px(0.))))
+            Some((4, point(px(10.), px(0.))))
         );
         assert_eq!(
             wrapped.visual_neighbor_for_position(
-                4,
+                6,
                 point(px(0.), px(0.)),
                 true,
                 px(20.),
                 TextAlign::Left,
                 px(20.),
             ),
-            Some((2, point(px(10.), px(0.))))
+            Some((4, point(px(10.), px(0.))))
         );
         assert_eq!(
             wrapped.bidi_x_ranges_for_range(0..2, px(20.), TextAlign::Left, px(20.)),
