@@ -8,6 +8,7 @@ use http::{HeaderName, HeaderValue};
 
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
+use serde::Serialize;
 #[cfg(feature = "test-support")]
 use std::{any::type_name, fmt};
 use std::{ops::Deref, sync::Arc, time::Duration};
@@ -318,6 +319,18 @@ impl HttpClientWithUrl {
         };
 
         Ok(Url::parse(&format!("{}{}", base_api_url, path))?)
+    }
+
+    /// Builds a Zed Cloud URL using the given path and serialized query parameters.
+    pub fn build_zed_cloud_url_with_query(
+        &self,
+        path: &str,
+        query: impl Serialize,
+    ) -> anyhow::Result<Url> {
+        let query = serde_urlencoded::to_string(&query)?;
+        let mut url = self.build_zed_cloud_url(path)?;
+        url.set_query(Some(&query));
+        Ok(url)
     }
 }
 
