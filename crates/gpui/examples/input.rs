@@ -256,7 +256,9 @@ impl TextInput {
         if let Some(line) = self.last_layout.as_ref().map(|line| &line.shaped)
             && line.text == self.content
         {
-            let current_x = self.visual_caret_x.unwrap_or_else(|| line.caret_x_for_index(cursor));
+            let current_x = self
+                .visual_caret_x
+                .unwrap_or_else(|| line.caret_x_for_index(cursor));
             if let Some(range) =
                 line.adjacent_grapheme_range_for_caret(cursor, current_x, toward_right)
             {
@@ -280,19 +282,32 @@ impl TextInput {
     }
 
     fn visual_selection_edge(&self, toward_right: bool) -> (usize, Option<Pixels>) {
-        let Some(line) = self.last_layout.as_ref().map(|line| &line.shaped)
+        let Some(line) = self
+            .last_layout
+            .as_ref()
+            .map(|line| &line.shaped)
             .filter(|line| line.text == self.content)
         else {
             return (
-                if toward_right { self.selected_range.end } else { self.selected_range.start },
+                if toward_right {
+                    self.selected_range.end
+                } else {
+                    self.selected_range.start
+                },
                 None,
             );
         };
         let spans = selection_spans(line, self.selected_range.clone());
         let edge_x = if toward_right {
-            spans.iter().map(|span| span.end).max_by(|a, b| a.partial_cmp(b).unwrap())
+            spans
+                .iter()
+                .map(|span| span.end)
+                .max_by(|a, b| a.partial_cmp(b).unwrap())
         } else {
-            spans.iter().map(|span| span.start).min_by(|a, b| a.partial_cmp(b).unwrap())
+            spans
+                .iter()
+                .map(|span| span.start)
+                .min_by(|a, b| a.partial_cmp(b).unwrap())
         }
         .unwrap_or_else(|| {
             if toward_right {
@@ -318,9 +333,13 @@ impl TextInput {
             return (0, line.shaped.caret_x_for_index(0));
         }
         if position.y > bounds.bottom() {
-            return (self.content.len(), line.shaped.caret_x_for_index(self.content.len()));
+            return (
+                self.content.len(),
+                line.shaped.caret_x_for_index(self.content.len()),
+            );
         }
-        line.shaped.closest_caret_stop_for_x(position.x - bounds.left())
+        line.shaped
+            .closest_caret_stop_for_x(position.x - bounds.left())
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -748,7 +767,9 @@ impl Element for TextElement {
             .shape_line(display_text, font_size, &runs, None);
 
         let cursor_pos = if line.text == input.content {
-            input.visual_caret_x.unwrap_or_else(|| line.caret_x_for_index(cursor))
+            input
+                .visual_caret_x
+                .unwrap_or_else(|| line.caret_x_for_index(cursor))
         } else {
             line.caret_x_for_index(cursor)
         };
@@ -1093,9 +1114,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn mixed_direction_keyboard_navigation_preserves_caret_affinity(
-        cx: &mut TestAppContext,
-    ) {
+    fn mixed_direction_keyboard_navigation_preserves_caret_affinity(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, cx| input("a אב b", cx));
         window
             .update(cx, |input, window, cx| {
@@ -1117,7 +1136,10 @@ mod tests {
                 while let Some(next) = line.visual_neighbor_for_caret(caret.0, caret.1, true) {
                     expected.push(next);
                     caret = next;
-                    assert!(expected.len() < 32, "visual caret navigation must terminate");
+                    assert!(
+                        expected.len() < 32,
+                        "visual caret navigation must terminate"
+                    );
                 }
                 assert!(expected.iter().enumerate().any(|(index, stop)| {
                     expected
@@ -1137,7 +1159,10 @@ mod tests {
                 while let Some(previous) = line.visual_neighbor_for_caret(caret.0, caret.1, false) {
                     expected_left.push(previous);
                     caret = previous;
-                    assert!(expected_left.len() < 32, "visual caret navigation must terminate");
+                    assert!(
+                        expected_left.len() < 32,
+                        "visual caret navigation must terminate"
+                    );
                 }
                 for (expected_offset, expected_x) in expected_left {
                     input.left(&Left, window, cx);
@@ -1152,9 +1177,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn mixed_direction_deletion_removes_the_adjacent_visual_grapheme(
-        cx: &mut TestAppContext,
-    ) {
+    fn mixed_direction_deletion_removes_the_adjacent_visual_grapheme(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, cx| input("a אב b", cx));
         window
             .update(cx, |input, window, cx| {

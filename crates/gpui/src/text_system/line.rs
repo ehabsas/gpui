@@ -124,11 +124,9 @@ impl ShapedLine {
     /// text, a byte boundary can have two visual positions; callers that need
     /// to preserve that distinction must also track caret affinity.
     pub fn visual_neighbor_index(&self, index: usize, toward_right: bool) -> usize {
-        if let Some((neighbor, _)) = self.visual_neighbor_for_caret(
-            index,
-            self.caret_x_for_index(index),
-            toward_right,
-        ) {
+        if let Some((neighbor, _)) =
+            self.visual_neighbor_for_caret(index, self.caret_x_for_index(index), toward_right)
+        {
             return neighbor;
         }
         if self.bidi_cells().is_some() {
@@ -203,19 +201,19 @@ impl ShapedLine {
                 ]
             })
             .collect();
-        stops.sort_by(|a, b| {
-            a.0.partial_cmp(&b.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
 
         stops.dedup();
         let current = stops
             .iter()
             .position(|(x, stop)| *stop == index && *x == current_x)?;
         if toward_right {
-            stops.get(current + 1).copied()
+            stops.get(current + 1).map(|(x, index)| (*index, *x))
         } else {
-            current.checked_sub(1).and_then(|previous| stops.get(previous).copied())
+            current
+                .checked_sub(1)
+                .and_then(|previous| stops.get(previous))
+                .map(|(x, index)| (*index, *x))
         }
     }
 
@@ -1802,10 +1800,22 @@ mod tests {
         );
         assert_eq!(line.closest_caret_stop_for_x(px(20.)), (2, px(20.)));
         assert_eq!(line.closest_caret_stop_for_x(px(40.)), (2, px(40.)));
-        assert_eq!(line.adjacent_grapheme_range_for_caret(2, px(20.), true), Some(4..6));
-        assert_eq!(line.adjacent_grapheme_range_for_caret(2, px(40.), false), Some(2..4));
-        assert_eq!(line.adjacent_grapheme_range_for_caret(6, px(20.), false), Some(1..2));
-        assert_eq!(line.adjacent_grapheme_range_for_caret(2, px(40.), true), Some(6..7));
+        assert_eq!(
+            line.adjacent_grapheme_range_for_caret(2, px(20.), true),
+            Some(4..6)
+        );
+        assert_eq!(
+            line.adjacent_grapheme_range_for_caret(2, px(40.), false),
+            Some(2..4)
+        );
+        assert_eq!(
+            line.adjacent_grapheme_range_for_caret(6, px(20.), false),
+            Some(1..2)
+        );
+        assert_eq!(
+            line.adjacent_grapheme_range_for_caret(2, px(40.), true),
+            Some(6..7)
+        );
         let mut caret = (0, px(0.));
         for expected in [
             (1, 10.),

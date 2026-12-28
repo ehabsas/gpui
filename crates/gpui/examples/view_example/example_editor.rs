@@ -184,11 +184,7 @@ impl Editor {
         self.visual_neighbor_from(content, self.cursor, self.visual_caret_x, toward_right)
     }
 
-    fn visual_deletion_range(
-        &self,
-        content: &str,
-        toward_right: bool,
-    ) -> Option<Range<usize>> {
+    fn visual_deletion_range(&self, content: &str, toward_right: bool) -> Option<Range<usize>> {
         let (line_index, offset_in_line) = cursor_line_and_offset(content, self.cursor);
         let line_start = self.cursor - offset_in_line;
         let line_end = content[line_start..]
@@ -566,9 +562,9 @@ impl Element for EditorText {
         let cursor = if is_focused && cursor_visible && !is_placeholder {
             let (cursor_line, offset_in_line) = cursor_line_and_offset(&content, cursor_offset);
             let cursor_line = cursor_line.min(lines.len().saturating_sub(1));
-            let cursor_x = self.visual_caret_x.unwrap_or_else(|| {
-                lines[cursor_line].caret_x_for_index(offset_in_line)
-            });
+            let cursor_x = self
+                .visual_caret_x
+                .unwrap_or_else(|| lines[cursor_line].caret_x_for_index(offset_in_line));
             Some(fill(
                 Bounds::new(
                     point(

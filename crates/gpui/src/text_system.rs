@@ -2017,9 +2017,18 @@ mod text_direction_tests {
 
     #[test]
     fn natural_direction_skips_neutral_paragraphs() {
-        assert_eq!(natural_text_direction("\nالعربية"), TextDirection::RightToLeft);
-        assert_eq!(natural_text_direction("\nEnglish"), TextDirection::LeftToRight);
-        assert_eq!(natural_text_direction("\n123\nעברית"), TextDirection::RightToLeft);
+        assert_eq!(
+            natural_text_direction("\nالعربية"),
+            TextDirection::RightToLeft
+        );
+        assert_eq!(
+            natural_text_direction("\nEnglish"),
+            TextDirection::LeftToRight
+        );
+        assert_eq!(
+            natural_text_direction("\n123\nעברית"),
+            TextDirection::RightToLeft
+        );
     }
 
     #[test]
