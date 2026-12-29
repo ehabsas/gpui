@@ -347,6 +347,12 @@ pub use view::ViewElement;
 pub use view::{AnyView, AnyWeakView, EmptyView, View};
 #[cfg(debug_assertions)]
 pub use window::DebugBelow;
+/// A 6:5 aspect ratio minimum window size for functional, additional-to-main-Zed windows.
+pub const DEFAULT_ADDITIONAL_WINDOW_SIZE: Size<Pixels> = Size {
+    width: Pixels(900.),
+    height: Pixels(750.),
+};
+
 pub use window::{
     A11ySubtreeBuilder, AnyWindowHandle, ArenaClearNeeded, DEFAULT_WINDOW_SIZE, DismissEvent,
     DispatchEventResult, DispatchPhase, ElementId, FallbackPromptRenderer, FocusOutEvent,
